@@ -18,8 +18,11 @@ private let logger = Logger(
 
 class MenuController: NSObject {
     private let service: ApodService
+    private let settings = Settings()
     private var statusItem: NSStatusItem?
     private var menu: NSMenu?
+    private var hoverPreview: HoverPreviewController?
+    private var hoverTimer: Timer?
 
     var onShowSettings: (() -> Void)?
     var onShowDetail: ((ApodEntry) -> Void)?
@@ -48,11 +51,60 @@ class MenuController: NSObject {
         self.statusItem = item
         self.menu = menu
 
+        if let button = item.button {
+            // 2.0.2: hover-preview tracking. The panel it drives is
+            // gated by the HoverPreview setting (default off); the
+            // tracking area itself is always installed so toggling
+            // the setting takes effect without a relaunch.
+            button.addTrackingArea(NSTrackingArea(
+                rect: button.bounds,
+                options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                owner: self, userInfo: nil))
+        }
+
         service.onChange = { [weak self] in
             // State changed under a closed menu; the next open
             // rebuilds anyway (menuNeedsUpdate), nothing to do here.
-            _ = self
+            // A visible hover preview is simply hidden — the next
+            // hover shows the new picture.
+            self?.hideHoverPreview()
         }
+    }
+
+    // MARK: - Hover preview (2.0.2)
+
+    /// The dwell mirrors the Windows app: the preview only appears
+    /// after the pointer has rested on the icon for a moment, so
+    /// sweeping across the menu bar never flashes it. It hides the
+    /// moment the pointer leaves or the menu opens — the menu
+    /// always wins, which is why the setting defaults to off.
+    @objc func mouseEntered(with event: NSEvent) {
+        guard settings.hoverPreview,
+              service.displayImage != nil,
+              service.currentEntry != nil else { return }
+        hoverTimer?.invalidate()
+        hoverTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self] _ in
+            self?.showHoverPreview()
+        }
+    }
+
+    @objc func mouseExited(with event: NSEvent) {
+        hideHoverPreview()
+    }
+
+    private func showHoverPreview() {
+        guard settings.hoverPreview,
+              let image = service.displayImage,
+              let entry = service.currentEntry,
+              let button = statusItem?.button else { return }
+        if hoverPreview == nil { hoverPreview = HoverPreviewController() }
+        hoverPreview?.show(image: image, title: entry.title, date: entry.date, anchoredTo: button)
+    }
+
+    private func hideHoverPreview() {
+        hoverTimer?.invalidate()
+        hoverTimer = nil
+        hoverPreview?.hide()
     }
 
     // MARK: - Menu construction
@@ -100,7 +152,7 @@ class MenuController: NSObject {
             }
 
             menu.addItem(actionItem(NSLocalizedString("View Explanation…", comment: "Menu item"), #selector(viewExplanation)))
-            menu.addItem(actionItem(NSLocalizedString("Set as Wallpaper", comment: "Menu item"), #selector(setAsWallpaper)))
+            menu.addItem(wallpaperItem())
         }
 
         menu.addItem(actionItem(NSLocalizedString("Open Archive Folder", comment: "Menu item"), #selector(openArchiveFolder),
@@ -171,14 +223,38 @@ class MenuController: NSObject {
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
-    @objc private func setAsWallpaper() {
+    /// "Set as Wallpaper" carries a submenu with the three fits;
+    /// picking one sets the wallpaper in that fit at once. The
+    /// choice lives here, not in Settings — Fred's call
+    /// (2026-11-30): three options, chosen where they are used.
+    private func wallpaperItem() -> NSMenuItem {
+        let parent = NSMenuItem(title: NSLocalizedString("Set as Wallpaper", comment: "Menu item"),
+                                action: nil, keyEquivalent: "")
+        let submenu = NSMenu()
+        let choices: [(String, Settings.WallpaperStyle)] = [
+            (NSLocalizedString("Fill", comment: "Wallpaper style option"), .fill),
+            (NSLocalizedString("Center", comment: "Wallpaper style option"), .center),
+            (NSLocalizedString("Fit", comment: "Wallpaper style option"), .fit)
+        ]
+        for (title, style) in choices {
+            let item = NSMenuItem(title: title, action: #selector(setAsWallpaper(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = style.rawValue
+            submenu.addItem(item)
+        }
+        parent.submenu = submenu
+        return parent
+    }
+
+    @objc private func setAsWallpaper(_ sender: NSMenuItem) {
+        let style = Settings.WallpaperStyle(rawValue: sender.representedObject as? String ?? "") ?? .fill
         guard let entry = service.currentEntry else { return }
         Task { [weak self] in
             guard let file = await self?.service.wallpaperFile(for: entry) else { return }
             await MainActor.run {
                 do {
                     for screen in NSScreen.screens {
-                        try NSWorkspace.shared.setDesktopImageURL(file, for: screen, options: [:])
+                        try NSWorkspace.shared.setDesktopImageURL(file, for: screen, options: style.desktopImageOptions)
                     }
                 } catch {
                     logger.error("Failed to set desktop image: \(error.localizedDescription, privacy: .public)")
@@ -230,5 +306,94 @@ class MenuController: NSObject {
 extension MenuController: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         rebuildMenu()
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        // The preview must never fight the opening menu — the very
+        // conflict the default-off setting exists to avoid.
+        hideHoverPreview()
+    }
+}
+
+/// The hover preview panel (2.0.2), the Mac counterpart of the
+/// Windows app's PreviewForm: a borderless, non-activating panel
+/// holding the day's picture over its title and date, on the same
+/// dark ground. It never takes focus, and it is only ever shown
+/// while the pointer rests on the menu-bar icon with the
+/// HoverPreview setting on and a display image available.
+private class HoverPreviewController {
+    private let panel: NSPanel
+    private let content = NSView()
+    private let imageView = NSImageView()
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let dateLabel = NSTextField(labelWithString: "")
+
+    init() {
+        panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 240),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered, defer: true)
+        panel.level = .popUpMenu
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+
+        content.wantsLayer = true
+        content.layer?.backgroundColor = NSColor(
+            red: 24.0 / 255, green: 24.0 / 255, blue: 28.0 / 255, alpha: 1).cgColor
+        content.layer?.cornerRadius = 10
+        panel.contentView = content
+
+        imageView.imageScaling = .scaleProportionallyUpOrDown
+        content.addSubview(imageView)
+
+        titleLabel.font = NSFont.boldSystemFont(ofSize: 13)
+        titleLabel.textColor = .white
+        titleLabel.lineBreakMode = .byTruncatingTail
+        content.addSubview(titleLabel)
+
+        dateLabel.font = NSFont.systemFont(ofSize: 12)
+        dateLabel.textColor = NSColor(white: 0.65, alpha: 1)
+        content.addSubview(dateLabel)
+    }
+
+    func show(image: NSImage, title: String, date: String, anchoredTo button: NSStatusBarButton) {
+        guard let buttonWindow = button.window else { return }
+        let screen = buttonWindow.screen ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+
+        // Fit the picture inside 720 wide and 85% of the visible
+        // height (less the text block), never upscaling — the
+        // Windows PreviewForm's sizing rules.
+        let maxWidth: CGFloat = 720
+        let maxHeight = max(120, visible.height * 0.85 - 66)
+        let iw = max(image.size.width, 1)
+        let ih = max(image.size.height, 1)
+        let scale = min(1, maxWidth / iw, maxHeight / ih)
+        let imgW = (iw * scale).rounded()
+        let imgH = (ih * scale).rounded()
+
+        let panelW = imgW + 16
+        let panelH = imgH + 58
+        imageView.frame = NSRect(x: 8, y: 50, width: imgW, height: imgH)
+        imageView.image = image
+        titleLabel.frame = NSRect(x: 8, y: 27, width: imgW, height: 18)
+        titleLabel.stringValue = title
+        dateLabel.frame = NSRect(x: 8, y: 8, width: imgW, height: 15)
+        dateLabel.stringValue = date
+
+        // Hang the panel under the icon, right-aligned with it and
+        // clamped inside the visible frame.
+        let bf = buttonWindow.frame
+        var x = bf.maxX - panelW
+        x = min(max(x, visible.minX + 4), visible.maxX - panelW - 4)
+        var y = bf.minY - panelH - 4
+        if y < visible.minY + 4 { y = visible.minY + 4 }
+        panel.setFrame(NSRect(x: x, y: y, width: panelW, height: panelH), display: true)
+        panel.orderFrontRegardless()
+    }
+
+    func hide() {
+        panel.orderOut(nil)
     }
 }

@@ -12,6 +12,7 @@
 //
 
 import Foundation
+import AppKit
 import ServiceManagement
 import OSLog
 
@@ -93,7 +94,61 @@ public class Settings {
         }
     }
 
+    /// Whether hovering over the menu-bar icon pops up a preview of
+    /// the current picture. Mirrors the Windows app's HoverPreview
+    /// setting, including its 2.0.2 default: OFF — with the icon
+    /// tucked away, a pop-up on hover fights the click that opens
+    /// the menu (Fred, 2026-11-30). An unset default is false, which
+    /// is exactly that default.
+    var hoverPreview: Bool {
+        get { defaults.bool(forKey: Settings.HOVER_PREVIEW) }
+        set { defaults.set(newValue, forKey: Settings.HOVER_PREVIEW) }
+    }
+
+    /// Font size of the explanation text in the detail window,
+    /// adjusted with the − / + buttons there. Default 14 (the
+    /// original fixed 13 was small for reading at arm's length —
+    /// Fred, 2026-11-30); the buttons clamp to 11…20 and disable
+    /// at the bounds.
+    var explanationFontSize: Double {
+        get {
+            let stored = defaults.double(forKey: Settings.EXPLANATION_FONT_SIZE)
+            return stored == 0 ? 14 : stored
+        }
+        set { defaults.set(newValue, forKey: Settings.EXPLANATION_FONT_SIZE) }
+    }
+
+    /// How a picture that is not the screen's shape gets fitted
+    /// when set as wallpaper. There is deliberately no stored
+    /// preference (decided with Fred, 2026-11-30, after the
+    /// inherited empty-options behaviour shipped undiscussed):
+    /// the style is picked in the Set-as-Wallpaper menu itself,
+    /// at the moment of setting, and applies at once — Fill for
+    /// the full-bleed look, Center and Fit for anyone who wants
+    /// the whole sky in frame. Digging through Settings for it
+    /// would just be a chore.
+    enum WallpaperStyle: String {
+        case fill, center, fit
+
+        /// The NSWorkspace options expressing this style.
+        var desktopImageOptions: [NSWorkspace.DesktopImageOptionKey: Any] {
+            switch self {
+            case .fill:
+                return [.imageScaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue,
+                        .allowClipping: true]
+            case .fit:
+                return [.imageScaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue,
+                        .allowClipping: false]
+            case .center:
+                return [.imageScaling: NSImageScaling.scaleNone.rawValue,
+                        .allowClipping: true]
+            }
+        }
+    }
+
     private static let SM_LOGIN_ENABLED_LEGACY = "SM_LOGIN_ENABLED"
+    private static let HOVER_PREVIEW = "HoverPreview"
+    private static let EXPLANATION_FONT_SIZE = "ExplanationFontSize"
 }
 
 /// Fallback launch-at-login via a per-user LaunchAgent, used when

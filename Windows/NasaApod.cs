@@ -44,8 +44,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("NasaApod")]
 [assembly: AssemblyProduct("NASA APOD for Windows")]
-[assembly: AssemblyVersion("2.0.1.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("2.0.2.0")]
+[assembly: AssemblyFileVersion("2.0.2.0")]
 
 namespace NasaApod
 {
@@ -203,11 +203,31 @@ namespace NasaApod
         }
 
         // Hovering over the tray icon pops the preview (Settings...
-        // can turn it off). Default on.
+        // can turn it on). Default off since 2.0.2 (Fred, 2026-11-30):
+        // with the icon tucked into the tray overflow area, the
+        // pop-up preview fights the right-click menu.
         public static bool HoverPreview
         {
-            get { return GetString("HoverPreview", "1") != "0"; }
+            get { return GetString("HoverPreview", "0") != "0"; }
             set { SetString("HoverPreview", value ? "1" : "0"); }
+        }
+
+        // Explanation text size in the detail window, adjusted with
+        // the − / + buttons in that window and remembered here.
+        // Same range and step as the macOS edition (Fred settled
+        // them there, 2026-11-30); the default sits at the low end,
+        // a point above the size the text used to be fixed at.
+        public static int ExplanationFontSize
+        {
+            get
+            {
+                int v;
+                if (!int.TryParse(GetString("ExplanationFontSize", "11"), out v)) v = 11;
+                if (v < 11) v = 11;
+                if (v > 20) v = 20;
+                return v;
+            }
+            set { SetString("ExplanationFontSize", value.ToString(CultureInfo.InvariantCulture)); }
         }
 
         public static DateTime LastFetch
@@ -306,6 +326,9 @@ namespace NasaApod
         public static string MLogin { get { return T("开机自启", "Launch at Login"); } }
         public static string MSettings { get { return T("设置…", "Settings..."); } }
         public static string SHover { get { return T("鼠标悬停在图标上时弹出预览", "Show preview when hovering over the tray icon"); } }
+        public static string SWallpaperFill { get { return T("填充", "Fill"); } }
+        public static string SWallpaperCenter { get { return T("居中", "Center"); } }
+        public static string SWallpaperFit { get { return T("适应", "Fit"); } }
         public static string SettingsMsg { get { return T("归档设置", "Archive Settings"); } }
         public static string SettingsBody
         {
@@ -1173,6 +1196,11 @@ namespace NasaApod
         public SetupForm(string initialPath, bool firstRun)
         {
             Text = S.SetupTitle;
+            // Carry the program's own icon (title bar + taskbar);
+            // without it the window shows the generic Windows icon
+            // (Fred, 2026-11-30). The tray icon already did this.
+            try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
+            catch { }
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -1447,8 +1475,26 @@ namespace NasaApod
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern bool SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni);
 
-        public static bool Set(string path)
+        // The fit arrives with the call: it is picked in the
+        // Set-as-Wallpaper menu at the moment of setting (Fred's
+        // call, 2026-11-30 — no Settings detour), so nothing is
+        // stored. WallpaperStyle 10 = fill, 6 = fit, 0 = center;
+        // TileWallpaper stays 0 (never tiled).
+        public static bool Set(string path, string style)
         {
+            try
+            {
+                string v = style == "center" ? "0" : style == "fit" ? "6" : "10";
+                using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey("Control Panel\\Desktop", true))
+                {
+                    if (key != null)
+                    {
+                        key.SetValue("WallpaperStyle", v);
+                        key.SetValue("TileWallpaper", "0");
+                    }
+                }
+            }
+            catch { }
             // SPI_SETDESKWALLPAPER, persisted + broadcast.
             return SystemParametersInfo(20, 0, path, 0x01 | 0x02);
         }
@@ -1562,7 +1608,28 @@ namespace NasaApod
         private Button nextBtn;
         private Button playBtn;
         private Button wallBtn;
+        private Button fontMinusBtn;
+        private Button fontPlusBtn;
         private Image shownImage;
+
+        // The − / + pair beside the day buttons, as on macOS:
+        // one point per click, 11–20, remembered across launches.
+        private void StepFontSize(int delta)
+        {
+            int size = Settings.ExplanationFontSize + delta;
+            if (size < 11) size = 11;
+            if (size > 20) size = 20;
+            Settings.ExplanationFontSize = size;
+            explBox.Font = new Font(explBox.Font.FontFamily, size);
+            RefreshFontButtons();
+        }
+
+        private void RefreshFontButtons()
+        {
+            int size = Settings.ExplanationFontSize;
+            fontMinusBtn.Enabled = size > 11;
+            fontPlusBtn.Enabled = size < 20;
+        }
 
         public ExplanationForm(List<ArchiveDay> days, string startDate)
         {
@@ -1610,7 +1677,7 @@ namespace NasaApod
             explBox.Multiline = true;
             explBox.ReadOnly = true;
             explBox.ScrollBars = ScrollBars.Vertical;
-            explBox.Font = new Font("Microsoft YaHei UI", 10f);
+            explBox.Font = new Font("Microsoft YaHei UI", Settings.ExplanationFontSize);
             explBox.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(explBox);
 
@@ -1630,6 +1697,23 @@ namespace NasaApod
             nextBtn.Click += delegate { if (index < days.Count - 1) { index++; ShowDay(); } };
             Controls.Add(nextBtn);
 
+            fontMinusBtn = new Button();
+            fontMinusBtn.Text = "−";
+            fontMinusBtn.Location = new Point(252, 816);
+            fontMinusBtn.Size = new Size(36, 30);
+            fontMinusBtn.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            fontMinusBtn.Click += delegate { StepFontSize(-1); };
+            Controls.Add(fontMinusBtn);
+
+            fontPlusBtn = new Button();
+            fontPlusBtn.Text = "+";
+            fontPlusBtn.Location = new Point(294, 816);
+            fontPlusBtn.Size = new Size(36, 30);
+            fontPlusBtn.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            fontPlusBtn.Click += delegate { StepFontSize(1); };
+            Controls.Add(fontPlusBtn);
+            RefreshFontButtons();
+
             playBtn = new Button();
             playBtn.Text = S.MPlayVideo;
             playBtn.Location = new Point(360, 816);
@@ -1646,16 +1730,21 @@ namespace NasaApod
             wallBtn = new Button();
             wallBtn.Text = S.MWallpaper;
             wallBtn.Location = new Point(478, 816);
-            wallBtn.Size = new Size(110, 30);
+            wallBtn.Size = new Size(132, 30);
             wallBtn.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
-            wallBtn.Click += delegate
-            {
-                ArchiveDay d = days[index];
-                if (d.ImagePath != null && File.Exists(d.ImagePath))
-                {
-                    if (Wallpaper.Set(d.ImagePath)) TimedMessage.Show(S.WallpaperSet);
-                }
-            };
+            // Same three-fit choice as the tray menu, popped at the
+            // button; picking one sets the wallpaper at once.
+            var wallMenu = new ContextMenuStrip();
+            var wmFill = new ToolStripMenuItem(S.SWallpaperFill);
+            wmFill.Click += delegate { SetWallpaperForDay("fill"); };
+            var wmCenter = new ToolStripMenuItem(S.SWallpaperCenter);
+            wmCenter.Click += delegate { SetWallpaperForDay("center"); };
+            var wmFit = new ToolStripMenuItem(S.SWallpaperFit);
+            wmFit.Click += delegate { SetWallpaperForDay("fit"); };
+            wallMenu.Items.Add(wmFill);
+            wallMenu.Items.Add(wmCenter);
+            wallMenu.Items.Add(wmFit);
+            wallBtn.Click += delegate { wallMenu.Show(wallBtn, new Point(0, wallBtn.Height)); };
             Controls.Add(wallBtn);
 
             var closeBtn = new Button();
@@ -1667,6 +1756,15 @@ namespace NasaApod
             Controls.Add(closeBtn);
 
             ShowDay();
+        }
+
+        private void SetWallpaperForDay(string style)
+        {
+            ArchiveDay d = days[index];
+            if (d.ImagePath != null && File.Exists(d.ImagePath))
+            {
+                if (Wallpaper.Set(d.ImagePath, style)) TimedMessage.Show(S.WallpaperSet);
+            }
         }
 
         private void SetImage(Image img)
@@ -1734,6 +1832,8 @@ namespace NasaApod
         public AboutForm()
         {
             Text = S.MAbout.Replace("…", "");
+            try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
+            catch { }
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false; MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -1855,8 +1955,19 @@ namespace NasaApod
             explanationItem.Click += delegate { ShowExplanation(); };
             menu.Items.Add(explanationItem);
 
+            // The fit is picked right here, in the submenu, and
+            // applies at once (Fred, 2026-11-30) — no Settings
+            // detour for a three-way choice made at the moment.
             wallpaperItem = new ToolStripMenuItem(S.MWallpaper);
-            wallpaperItem.Click += delegate { SetWallpaperCurrent(); };
+            var wpFill = new ToolStripMenuItem(S.SWallpaperFill);
+            wpFill.Click += delegate { SetWallpaperCurrent("fill"); };
+            var wpCenter = new ToolStripMenuItem(S.SWallpaperCenter);
+            wpCenter.Click += delegate { SetWallpaperCurrent("center"); };
+            var wpFit = new ToolStripMenuItem(S.SWallpaperFit);
+            wpFit.Click += delegate { SetWallpaperCurrent("fit"); };
+            wallpaperItem.DropDownItems.Add(wpFill);
+            wallpaperItem.DropDownItems.Add(wpCenter);
+            wallpaperItem.DropDownItems.Add(wpFit);
             menu.Items.Add(wallpaperItem);
 
             menu.Items.Add(new ToolStripSeparator());
@@ -2060,12 +2171,12 @@ namespace NasaApod
             using (var f = new ExplanationForm(days, start)) f.ShowDialog();
         }
 
-        private void SetWallpaperCurrent()
+        private void SetWallpaperCurrent(string style)
         {
             if (current != null && current.Info != null && !current.Info.IsVideo
                 && !string.IsNullOrEmpty(current.ArchivePath) && File.Exists(current.ArchivePath))
             {
-                if (Wallpaper.Set(current.ArchivePath)) TimedMessage.Show(S.WallpaperSet);
+                if (Wallpaper.Set(current.ArchivePath, style)) TimedMessage.Show(S.WallpaperSet);
                 else TimedMessage.Show(S.Error);
             }
         }
