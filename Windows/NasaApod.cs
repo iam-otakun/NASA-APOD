@@ -351,7 +351,7 @@ namespace NasaApod
         public static string MLogin { get { return T("开机自启", "Launch at Login"); } }
         public static string MSettings { get { return T("设置…", "Settings..."); } }
         public static string SHover { get { return T("鼠标悬停在图标上时弹出预览", "Show preview when hovering over the tray icon"); } }
-        public static string SPreviewMode { get { return T("菜单预览图", "Menu preview"); } }
+        public static string SPreviewStyle { get { return T("预览图样式", "Menu Preview Style"); } }
         public static string SPreviewFit { get { return T("框随图走", "Frame follows picture"); } }
         public static string SPreviewFixed { get { return T("固定框＋深色衬底", "Fixed frame, dark backing"); } }
         public static string SWallpaperFill { get { return T("填充", "Fill"); } }
@@ -1236,12 +1236,9 @@ namespace NasaApod
         private TextBox box;
         private CheckBox loginBox;
         private CheckBox hoverBox;
-        private ComboBox previewBox;
-
         public string PathText { get { return box.Text.Trim(); } }
         public bool LaunchChecked { get { return loginBox != null && loginBox.Checked; } }
         public bool HoverChecked { get { return hoverBox != null && hoverBox.Checked; } }
-        public bool PreviewFixedSelected { get { return previewBox != null && previewBox.SelectedIndex == 1; } }
 
         // firstRun: the one-time welcome (no startup checkbox, Cancel
         // means "use the default"). Otherwise this is the Settings
@@ -1259,7 +1256,7 @@ namespace NasaApod
             MaximizeBox = false;
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(520, firstRun ? 218 : 316);
+            ClientSize = new Size(520, firstRun ? 218 : 286);
 
             var msg = new Label();
             msg.Text = firstRun ? S.FirstMsg : S.SettingsMsg;
@@ -1304,21 +1301,11 @@ namespace NasaApod
                 hoverBox.Checked = Settings.HoverPreview;
                 Controls.Add(hoverBox);
 
-                var previewLabel = new Label();
-                previewLabel.Text = S.SPreviewMode;
-                previewLabel.Location = new Point(14, 200);
-                previewLabel.Size = new Size(110, 23);
-                Controls.Add(previewLabel);
-
-                previewBox = new ComboBox();
-                previewBox.DropDownStyle = ComboBoxStyle.DropDownList;
-                previewBox.Items.Add(S.SPreviewFit);
-                previewBox.Items.Add(S.SPreviewFixed);
-                previewBox.Location = new Point(128, 198);
-                previewBox.Size = new Size(220, 23);
-                previewBox.SelectedIndex = Settings.MenuPreviewFixed ? 1 : 0;
-                Controls.Add(previewBox);
-                btnY = 238;
+                // The preview's framing used to be picked here
+                // too; it lives in the menu now, under the title
+                // (Fred, 2026-12-01) — one place, picked where
+                // it is used.
+                btnY = 208;
             }
 
             var choose = new Button();
@@ -2265,6 +2252,8 @@ namespace NasaApod
         private ToolStripMenuItem titleItem;
         private ToolStripMenuItem updateItem;
         private ToolStripMenuItem wallpaperItem;
+        private ToolStripMenuItem previewFitItem;
+        private ToolStripMenuItem previewFixedItem;
         private System.Windows.Forms.Timer hoverTimer;
         private System.Windows.Forms.Timer hoverWatchdog;
         private DateTime lastTrayMove = DateTime.MinValue;
@@ -2333,6 +2322,22 @@ namespace NasaApod
             titleItem = new ToolStripMenuItem(S.NoImageYet);
             titleItem.Click += delegate { RevealCurrent(); };
             menu.Items.Add(titleItem);
+
+            // The preview's framing is picked right here, under
+            // the title it belongs to (Fred, 2026-12-01, from his
+            // own testing): two choices do not earn a Settings
+            // detour. The check mark shows the current framing;
+            // picking the other one applies at once. Same
+            // MenuPreviewFixed setting the Settings form edits.
+            var previewStyleItem = new ToolStripMenuItem(S.SPreviewStyle);
+            previewFitItem = new ToolStripMenuItem(S.SPreviewFit);
+            previewFitItem.Click += delegate { SetMenuPreviewStyle(false); };
+            previewFixedItem = new ToolStripMenuItem(S.SPreviewFixed);
+            previewFixedItem.Click += delegate { SetMenuPreviewStyle(true); };
+            previewStyleItem.DropDownItems.Add(previewFitItem);
+            previewStyleItem.DropDownItems.Add(previewFixedItem);
+            menu.Items.Add(previewStyleItem);
+            SyncPreviewStyleChecks();
 
             // The title names the current day; Refresh and below
             // are actions — different groups, hence the break
@@ -2566,8 +2571,27 @@ namespace NasaApod
                 preview.ShowFor(current);
         }
 
+        // The two preview-framing choices in the menu's style
+        // submenu: one setting (MenuPreviewFixed), a check mark
+        // on the active choice, applied the moment it is picked
+        // (Fred, 2026-12-01).
+        private void SetMenuPreviewStyle(bool fixedFrame)
+        {
+            Settings.MenuPreviewFixed = fixedFrame;
+            SyncPreviewStyleChecks();
+            UpdateMenuPreview();
+        }
+
+        private void SyncPreviewStyleChecks()
+        {
+            if (previewFitItem == null || previewFixedItem == null) return;
+            previewFitItem.Checked = !Settings.MenuPreviewFixed;
+            previewFixedItem.Checked = Settings.MenuPreviewFixed;
+        }
+
         private void RefreshMenuState()
         {
+            SyncPreviewStyleChecks();
             if (current != null && current.Info != null)
             {
                 titleItem.Text = WrapTitle(current.Info.Title);
@@ -2776,7 +2800,6 @@ namespace NasaApod
                     Settings.SaveConf(Settings.ExpandHome(form.PathText));
                     Settings.LaunchAtLogin = form.LaunchChecked;
                     Settings.HoverPreview = form.HoverChecked;
-                    Settings.MenuPreviewFixed = form.PreviewFixedSelected;
                     RefreshMenuState();
                     var ignored = SilentFetch();
                 }

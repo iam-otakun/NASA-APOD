@@ -164,6 +164,7 @@ class MenuController: NSObject {
         // Refresh, the APOD site, Explanation, Wallpaper. (The
         // old Open Archive Folder item went with the alignment —
         // the title item now reveals the day's file instead.)
+        menu.addItem(previewStyleItem())
         menu.addItem(NSMenuItem.separator())
         menu.addItem(actionItem(NSLocalizedString("Refresh", comment: "Menu item"), #selector(refresh)))
         menu.addItem(actionItem(NSLocalizedString("Open APOD Website", comment: "Menu item"), #selector(openAPODWebsite)))
@@ -294,6 +295,36 @@ class MenuController: NSObject {
         }
         parent.submenu = submenu
         return parent
+    }
+
+    /// The preview's framing, picked right here under the title
+    /// (Fred, 2026-12-01, from his own testing): two choices do
+    /// not earn a Settings detour. The check mark shows the
+    /// current framing; picking the other one applies at once.
+    /// Same menuPreviewFixed setting the Settings window edits,
+    /// read fresh at every rebuild, so the thumbnail and the
+    /// check mark are never out of date.
+    private func previewStyleItem() -> NSMenuItem {
+        let parent = NSMenuItem(title: NSLocalizedString("Menu Preview Style", comment: "Menu item"),
+                                action: nil, keyEquivalent: "")
+        let submenu = NSMenu()
+        let choices: [(String, String)] = [
+            (NSLocalizedString("Frame follows picture", comment: "Preview framing option"), "fit"),
+            (NSLocalizedString("Fixed frame, dark backing", comment: "Preview framing option"), "fixed")
+        ]
+        for (title, tag) in choices {
+            let item = NSMenuItem(title: title, action: #selector(setPreviewStyle(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = tag
+            item.state = (settings.menuPreviewFixed == (tag == "fixed")) ? .on : .off
+            submenu.addItem(item)
+        }
+        parent.submenu = submenu
+        return parent
+    }
+
+    @objc private func setPreviewStyle(_ sender: NSMenuItem) {
+        settings.menuPreviewFixed = (sender.representedObject as? String) == "fixed"
     }
 
     @objc private func setAsWallpaper(_ sender: NSMenuItem) {
