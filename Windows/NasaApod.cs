@@ -44,8 +44,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("NasaApod")]
 [assembly: AssemblyProduct("NASA APOD for Windows")]
-[assembly: AssemblyVersion("2.0.2.0")]
-[assembly: AssemblyFileVersion("2.0.2.0")]
+[assembly: AssemblyVersion("2.0.3.0")]
+[assembly: AssemblyFileVersion("2.0.3.0")]
 
 namespace NasaApod
 {
@@ -230,6 +230,20 @@ namespace NasaApod
             set { SetString("ExplanationFontSize", value.ToString(CultureInfo.InvariantCulture)); }
         }
 
+        // The explanation window's splitter position (2.0.3): the
+        // picture pane's height, remembered across launches.
+        public static int ExplanationSplit
+        {
+            get
+            {
+                int v;
+                if (!int.TryParse(GetString("ExplanationSplit", ""), NumberStyles.Integer, CultureInfo.InvariantCulture, out v)
+                    || v < 60 || v > 4000) v = 430;
+                return v;
+            }
+            set { SetString("ExplanationSplit", value.ToString(CultureInfo.InvariantCulture)); }
+        }
+
         public static DateTime LastFetch
         {
             get
@@ -350,6 +364,7 @@ namespace NasaApod
         public static string MPlayVideo { get { return T("播放视频", "Play Video"); } }
         public static string MVideoNote { get { return T("今日条目是视频", "Today's entry is a video"); } }
         public static string WallpaperSet { get { return T("已设为壁纸", "Wallpaper set"); } }
+        public static string ZoomHint { get { return T("滚轮放大 · 按住拖动看细节", "Scroll to zoom · drag to look closer"); } }
     }
 
     // ------------------------------------------------------------------
@@ -1596,11 +1611,246 @@ namespace NasaApod
     // detail window, Windows-style.
     // ------------------------------------------------------------------
 
+    // ------------------------------------------------------------------
+    // Zoomable image canvas for the explanation window (2.0.3, Fred's
+    // idea of 2026-11-30: he loves looking up at the sky, and a fitted
+    // thumbnail wastes a 6000-pixel original). The wheel zooms around
+    // the cursor — hovering is enough, no click needed — with the
+    // fitted view as the floor (never smaller), 8x as the ceiling and
+    // x1.2 per notch; the left button drags the picture with its edges
+    // clamped to the canvas; a double-click resets to fit, and a fresh
+    // image always starts fitted. While zooming, the magnification
+    // (fitted view = 100%) briefly shows in the top-right corner. The
+    // first time a picture's native pixels are clearly larger than
+    // the fitted view, a one-off hint with a magnifier offers the
+    // gesture; it retires for good once the user zooms or drags, and
+    // fades after a few seconds otherwise.
+    // ------------------------------------------------------------------
+    class ZoomCanvas : Control
+    {
+        private Image image;
+        private double zoom = 1.0;      // relative to the fit scale
+        private double offsetX;         // image top-left, control coords
+        private double offsetY;
+        private bool dragging;
+        private Point dragStart;
+        private double dragOffsetX;
+        private double dragOffsetY;
+        private Label pctLabel;
+        private Label hintLabel;
+        private System.Windows.Forms.Timer pctTimer;
+
+        public ZoomCanvas()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint
+                | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = Color.Black;
+            TabStop = false;
+
+            pctLabel = new Label();
+            pctLabel.AutoSize = true;
+            pctLabel.Font = new Font("Microsoft YaHei UI", 9f);
+            pctLabel.ForeColor = Color.White;
+            pctLabel.BackColor = Color.FromArgb(70, 70, 74);
+            pctLabel.Padding = new Padding(6, 2, 6, 2);
+            pctLabel.Visible = false;
+            Controls.Add(pctLabel);
+
+            hintLabel = new Label();
+            hintLabel.AutoSize = true;
+            hintLabel.Font = new Font("Microsoft YaHei UI", 9f);
+            hintLabel.ForeColor = Color.White;
+            hintLabel.BackColor = Color.FromArgb(70, 70, 74);
+            hintLabel.Padding = new Padding(8, 3, 8, 3);
+            hintLabel.Text = "🔍 " + S.ZoomHint;
+            hintLabel.Visible = false;
+            Controls.Add(hintLabel);
+
+            pctTimer = new System.Windows.Forms.Timer();
+            pctTimer.Interval = 900;
+            pctTimer.Tick += delegate { pctTimer.Stop(); pctLabel.Visible = false; };
+
+            // Hovering takes focus so the wheel lands here; wheel
+            // events that arrive while the cursor is over the text
+            // box below are ignored by the bounds check in ApplyWheel.
+            MouseEnter += delegate { if (!Focused) Focus(); };
+            MouseWheel += delegate(object s, MouseEventArgs e) { ApplyWheel(e); };
+            MouseDown += HandleMouseDown;
+            MouseMove += HandleMouseMove;
+            MouseUp += delegate { dragging = false; };
+            MouseLeave += delegate { dragging = false; };
+            DoubleClick += delegate { ResetZoom(); };
+            Resize += delegate { ClampOffsets(); UpdateHint(); };
+        }
+
+        private double FitScale
+        {
+            get
+            {
+                if (image == null || image.Width == 0 || image.Height == 0) return 1.0;
+                double sx = (double)ClientSize.Width / image.Width;
+                double sy = (double)ClientSize.Height / image.Height;
+                return Math.Min(sx, sy);
+            }
+        }
+
+        private double DispW { get { return image == null ? 0 : image.Width * FitScale * zoom; } }
+        private double DispH { get { return image == null ? 0 : image.Height * FitScale * zoom; } }
+
+        public void SetImage(Image img)
+        {
+            image = img;
+            zoom = 1.0;
+            CenterImage();
+            UpdateCursor();
+            UpdateHint();
+            Invalidate();
+        }
+
+        public void ResetZoom()
+        {
+            zoom = 1.0;
+            CenterImage();
+            UpdateCursor();
+            Invalidate();
+        }
+
+        private void CenterImage()
+        {
+            offsetX = (ClientSize.Width - DispW) / 2.0;
+            offsetY = (ClientSize.Height - DispH) / 2.0;
+        }
+
+        private void ClampOffsets()
+        {
+            if (image == null) return;
+            double dw = DispW, dh = DispH;
+            if (dw <= ClientSize.Width) offsetX = (ClientSize.Width - dw) / 2.0;
+            else
+            {
+                if (offsetX < ClientSize.Width - dw) offsetX = ClientSize.Width - dw;
+                if (offsetX > 0) offsetX = 0;
+            }
+            if (dh <= ClientSize.Height) offsetY = (ClientSize.Height - dh) / 2.0;
+            else
+            {
+                if (offsetY < ClientSize.Height - dh) offsetY = ClientSize.Height - dh;
+                if (offsetY > 0) offsetY = 0;
+            }
+        }
+
+        private void UpdateCursor()
+        {
+            Cursor = (image != null && zoom > 1.0) ? Cursors.Hand : Cursors.Default;
+        }
+
+        public void ApplyWheel(MouseEventArgs e)
+        {
+            if (image == null) return;
+            if (!ClientRectangle.Contains(e.Location)) return;
+            double steps = e.Delta / 120.0;
+            if (steps == 0) return;
+            ZoomTo(zoom * Math.Pow(1.2, steps), e.Location);
+        }
+
+        // Keyboard zoom (2.0.3, Fred): one 1.2x step around the
+        // centre of the view, the same step the wheel takes.
+        public void StepZoom(double factor)
+        {
+            if (image == null) return;
+            ZoomTo(zoom * factor,
+                new Point(ClientSize.Width / 2, ClientSize.Height / 2));
+        }
+
+        // Zoom towards newZoom, clamped to [fit, 8x], keeping the
+        // picture point under the anchor stationary.
+        private void ZoomTo(double newZoom, Point anchor)
+        {
+            if (newZoom < 1.0) newZoom = 1.0;
+            if (newZoom > 8.0) newZoom = 8.0;
+            if (newZoom == zoom) { ShowPct(); return; }
+            double scaleOld = FitScale * zoom;
+            double scaleNew = FitScale * newZoom;
+            double ix = (anchor.X - offsetX) / scaleOld;
+            double iy = (anchor.Y - offsetY) / scaleOld;
+            zoom = newZoom;
+            offsetX = anchor.X - ix * scaleNew;
+            offsetY = anchor.Y - iy * scaleNew;
+            ClampOffsets();
+            UpdateCursor();
+            ShowPct();
+            Invalidate();
+        }
+
+        private void ShowPct()
+        {
+            pctLabel.Text = ((int)Math.Round(zoom * 100)).ToString(CultureInfo.InvariantCulture) + "%";
+            pctLabel.Location = new Point(ClientSize.Width - pctLabel.Width - 10, 10);
+            pctLabel.Visible = true;
+            pctLabel.BringToFront();
+            pctTimer.Stop();
+            pctTimer.Start();
+        }
+
+        // The zoom hint is a standing affordance, not a one-shot
+        // tutorial (Fred, 2026-12-01: the first cut hid after five
+        // seconds and retired for good on the first zoom, which in
+        // real testing meant it was never actually seen). While a
+        // picture whose native pixels are clearly larger than its
+        // fitted view is on screen, the hint simply stays at the
+        // bottom centre; a picture with no hidden detail to reveal
+        // shows nothing.
+        private void UpdateHint()
+        {
+            bool show = image != null && FitScale <= 0.66;
+            if (!show)
+            {
+                hintLabel.Visible = false;
+                return;
+            }
+            hintLabel.Location = new Point((ClientSize.Width - hintLabel.Width) / 2,
+                ClientSize.Height - hintLabel.Height - 12);
+            hintLabel.Visible = true;
+            hintLabel.BringToFront();
+        }
+
+        private void HandleMouseDown(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left || image == null || zoom <= 1.0) return;
+            dragging = true;
+            dragStart = e.Location;
+            dragOffsetX = offsetX;
+            dragOffsetY = offsetY;
+        }
+
+        private void HandleMouseMove(object sender, MouseEventArgs e)
+        {
+            if (!dragging) return;
+            offsetX = dragOffsetX + (e.X - dragStart.X);
+            offsetY = dragOffsetY + (e.Y - dragStart.Y);
+            ClampOffsets();
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            e.Graphics.Clear(BackColor);
+            if (image == null) return;
+            e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            var dest = new Rectangle((int)Math.Round(offsetX), (int)Math.Round(offsetY),
+                (int)Math.Round(DispW), (int)Math.Round(DispH));
+            e.Graphics.DrawImage(image, dest);
+        }
+    }
+
     class ExplanationForm : Form
     {
         private List<ArchiveDay> days;
         private int index;
-        private PictureBox pic;
+        private ZoomCanvas pic;
+        private SplitContainer split;
+        private System.Windows.Forms.Timer splitSaveTimer;
         private Label titleLabel;
         private Label metaLabel;
         private TextBox explBox;
@@ -1643,43 +1893,74 @@ namespace NasaApod
 
             Text = "NASA APOD";
             StartPosition = FormStartPosition.CenterScreen;
+            KeyPreview = true; // the form hears + / - / Esc first (2.0.3)
             ClientSize = new Size(780, 860);
+            MinimumSize = new Size(640, 600);
             Font = new Font("Microsoft YaHei UI", 9f);
             FormClosed += delegate { SetImage(null); };
 
-            pic = new PictureBox();
-            pic.Location = new Point(12, 12);
-            pic.Size = new Size(756, 430);
-            pic.SizeMode = PictureBoxSizeMode.Zoom;
+            // 2.0.3 (Fred): a draggable splitter between the picture
+            // and the text block — the fixed picture height wasted a
+            // large window and cramped a small one. The picture pane
+            // keeps the height he sets (FixedPanel), the text side
+            // absorbs window resizing, each pane has a floor it
+            // cannot be dragged past, and the position is
+            // remembered. The picture re-fits itself when its pane
+            // changes height (ZoomCanvas paints to its client size)
+            // and the text re-wraps on its own.
+            split = new SplitContainer();
+            split.Orientation = Orientation.Horizontal;
+            split.Location = new Point(12, 12);
+            split.Size = new Size(756, 792);
+            split.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            split.FixedPanel = FixedPanel.Panel1;
+            split.Panel1MinSize = 120;
+            split.Panel2MinSize = 150;
+            split.SplitterWidth = 6;
+            split.Panel2.Padding = new Padding(0, 6, 0, 0);
+            Controls.Add(split);
+
+            pic = new ZoomCanvas();
+            pic.Dock = DockStyle.Fill;
             pic.BackColor = Color.Black;
-            pic.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            Controls.Add(pic);
+            split.Panel1.Controls.Add(pic);
 
             titleLabel = new Label();
-            titleLabel.Location = new Point(12, 452);
-            titleLabel.Size = new Size(756, 28);
+            titleLabel.Dock = DockStyle.Top;
+            titleLabel.Height = 28;
             titleLabel.Font = new Font("Microsoft YaHei UI", 13f, FontStyle.Bold);
             titleLabel.AutoEllipsis = true;
-            titleLabel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            Controls.Add(titleLabel);
 
             metaLabel = new Label();
-            metaLabel.Location = new Point(12, 484);
-            metaLabel.Size = new Size(756, 22);
+            metaLabel.Dock = DockStyle.Top;
+            metaLabel.Height = 22;
             metaLabel.ForeColor = Color.FromArgb(110, 110, 115);
             metaLabel.AutoEllipsis = true;
-            metaLabel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            Controls.Add(metaLabel);
 
             explBox = new TextBox();
-            explBox.Location = new Point(12, 512);
-            explBox.Size = new Size(756, 292);
+            explBox.Dock = DockStyle.Fill;
             explBox.Multiline = true;
             explBox.ReadOnly = true;
             explBox.ScrollBars = ScrollBars.Vertical;
             explBox.Font = new Font("Microsoft YaHei UI", Settings.ExplanationFontSize);
-            explBox.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            Controls.Add(explBox);
+            // Docking claims the last-added control first, so the
+            // fill goes in first and the labels take their strips.
+            split.Panel2.Controls.Add(explBox);
+            split.Panel2.Controls.Add(metaLabel);
+            split.Panel2.Controls.Add(titleLabel);
+
+            int savedSplit = Settings.ExplanationSplit;
+            int maxSplit = split.Height - split.Panel2MinSize - split.SplitterWidth;
+            split.SplitterDistance = Math.Max(split.Panel1MinSize, Math.Min(savedSplit, maxSplit));
+            splitSaveTimer = new System.Windows.Forms.Timer();
+            splitSaveTimer.Interval = 600;
+            splitSaveTimer.Tick += delegate
+            {
+                splitSaveTimer.Stop();
+                Settings.ExplanationSplit = split.SplitterDistance;
+            };
+            split.SplitterMoved += delegate { splitSaveTimer.Stop(); splitSaveTimer.Start(); };
+            FormClosed += delegate { Settings.ExplanationSplit = split.SplitterDistance; };
 
             prevBtn = new Button();
             prevBtn.Text = S.MPrevDay;
@@ -1771,8 +2052,46 @@ namespace NasaApod
         {
             Image old = shownImage;
             shownImage = img;
-            pic.Image = img;
+            pic.SetImage(img);
             if (old != null) old.Dispose();
+        }
+
+        // Until the canvas first takes focus (on hover), wheel
+        // messages land on the form; pass the ones over the picture
+        // through, translated into canvas coordinates.
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            if (!pic.Focused)
+            {
+                Point p = pic.PointToClient(MousePosition);
+                if (pic.ClientRectangle.Contains(p))
+                    pic.ApplyWheel(new MouseEventArgs(e.Button, e.Clicks, p.X, p.Y, e.Delta));
+            }
+            base.OnMouseWheel(e);
+        }
+
+        // Keyboard control for the picture (2.0.3, Fred): + zooms
+        // in one step, - zooms out, Esc returns to the fitted view.
+        // KeyPreview routes the keys here before the focused child
+        // (usually the read-only explanation box) can swallow them.
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Add || e.KeyCode == Keys.Oemplus)
+            {
+                pic.StepZoom(1.2);
+                e.Handled = true;
+            }
+            else if (e.KeyCode == Keys.Subtract || e.KeyCode == Keys.OemMinus)
+            {
+                pic.StepZoom(1.0 / 1.2);
+                e.Handled = true;
+            }
+            else if (e.KeyCode == Keys.Escape)
+            {
+                pic.ResetZoom();
+                e.Handled = true;
+            }
+            base.OnKeyDown(e);
         }
 
         private void ShowDay()

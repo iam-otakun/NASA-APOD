@@ -118,6 +118,15 @@ public class Settings {
         set { defaults.set(newValue, forKey: Settings.EXPLANATION_FONT_SIZE) }
     }
 
+    /// Height of the picture pane in the detail window, chosen by
+    /// dragging the splitter between the picture and the text
+    /// (2.0.3) and remembered across openings. Zero (unset) means
+    /// the window's default of 320.
+    var detailPictureHeight: Double {
+        get { defaults.double(forKey: Settings.DETAIL_PICTURE_HEIGHT) }
+        set { defaults.set(newValue, forKey: Settings.DETAIL_PICTURE_HEIGHT) }
+    }
+
     /// How a picture that is not the screen's shape gets fitted
     /// when set as wallpaper. There is deliberately no stored
     /// preference (decided with Fred, 2026-11-30, after the
@@ -149,6 +158,7 @@ public class Settings {
     private static let SM_LOGIN_ENABLED_LEGACY = "SM_LOGIN_ENABLED"
     private static let HOVER_PREVIEW = "HoverPreview"
     private static let EXPLANATION_FONT_SIZE = "ExplanationFontSize"
+    private static let DETAIL_PICTURE_HEIGHT = "DetailPictureHeight"
 }
 
 /// Fallback launch-at-login via a per-user LaunchAgent, used when
