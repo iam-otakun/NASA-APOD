@@ -1,6 +1,6 @@
 # Changelog / 更新日志
 
-## v2.0.4 — 2026-12-01
+## v2.0.5 — 2026-12-01
 
 - **Bug fix — NASA redesigned the APOD page and fetching broke / 修复 bug——NASA 改版 APOD 页面导致抓取失效**: in December 2026 NASA rebuilt the APOD page and the markup the parser anchored on disappeared, so every fetch failed and the menu reported it as a network problem. The parser now reads the new hero block as well (keeping the old anchor, in case the layout ever flips back), on both editions. Found by Fred, who was right that his network was fine. / 2026 年 12 月 NASA 重构了 APOD 页面，解析器赖以定位主图的老标记整个消失，每次抓取都失败，菜单却报成网络问题。解析器现已能读新版式的主图区块（老锚点保留，防它再翻回去），双端一致。此问题由 Fred 发现——他说网络没问题，是对的。
 - **The menu leads with the picture (Windows) / 菜单以图片打头（Windows 版）**: the day's picture now opens the tray menu as a real preview — the way the macOS menu and BingWallpaper's card present it — instead of being squeezed into the title item as a 56-pixel icon. A separator now divides the title from Refresh and the actions below it, and a long title wraps onto a second line instead of stretching the menu sideways. Fred's layout. / 当天的图片现在是托盘菜单的第一项、以真正的预览图出现——与 macOS 版菜单和 BingWallpaper 卡片的做法一致——不再挤在标题项里当 56 像素的小图标。标题与下面的 Refresh 等操作之间加了分割线；长标题折到第二行显示，不再把菜单横向撑宽。此版式由 Fred 定。
