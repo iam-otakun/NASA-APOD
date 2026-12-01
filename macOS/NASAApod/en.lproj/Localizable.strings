@@ -9,6 +9,7 @@
 "View Explanation…" = "View Explanation…";
 "Set as Wallpaper" = "Set as Wallpaper";
 "Open Archive Folder" = "Open Archive Folder";
+"Open APOD Website" = "Open APOD Website";
 "Refresh" = "Refresh";
 "Settings…" = "Settings…";
 "Check for Updates..." = "Check for Updates...";
@@ -45,3 +46,6 @@
 "Center" = "Center";
 "Fit" = "Fit";
 "Scroll to zoom · drag to look closer" = "Scroll to zoom · drag to look closer";
+"Menu preview" = "Menu preview";
+"Frame follows picture" = "Frame follows picture";
+"Fixed frame, dark backing" = "Fixed frame, dark backing";

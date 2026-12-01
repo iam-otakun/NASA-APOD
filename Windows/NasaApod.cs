@@ -44,8 +44,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("NasaApod")]
 [assembly: AssemblyProduct("NASA APOD for Windows")]
-[assembly: AssemblyVersion("2.0.3.0")]
-[assembly: AssemblyFileVersion("2.0.3.0")]
+[assembly: AssemblyVersion("2.0.4.0")]
+[assembly: AssemblyFileVersion("2.0.4.0")]
 
 namespace NasaApod
 {
@@ -212,6 +212,17 @@ namespace NasaApod
             set { SetString("HoverPreview", value ? "1" : "0"); }
         }
 
+        // How the tray menu's preview picture is framed (2.0.4,
+        // Fred: "adults take both"): false = the frame follows the
+        // picture (the default — minimal margins, nothing cropped),
+        // true = a fixed 320x240 frame on a dark backing, the way
+        // BW's preview card presents its picture.
+        public static bool MenuPreviewFixed
+        {
+            get { return GetString("MenuPreviewFixed", "0") != "0"; }
+            set { SetString("MenuPreviewFixed", value ? "1" : "0"); }
+        }
+
         // Explanation text size in the detail window, adjusted with
         // the − / + buttons in that window and remembered here.
         // Same range and step as the macOS edition (Fred settled
@@ -340,6 +351,9 @@ namespace NasaApod
         public static string MLogin { get { return T("开机自启", "Launch at Login"); } }
         public static string MSettings { get { return T("设置…", "Settings..."); } }
         public static string SHover { get { return T("鼠标悬停在图标上时弹出预览", "Show preview when hovering over the tray icon"); } }
+        public static string SPreviewMode { get { return T("菜单预览图", "Menu preview"); } }
+        public static string SPreviewFit { get { return T("框随图走", "Frame follows picture"); } }
+        public static string SPreviewFixed { get { return T("固定框＋深色衬底", "Fixed frame, dark backing"); } }
         public static string SWallpaperFill { get { return T("填充", "Fill"); } }
         public static string SWallpaperCenter { get { return T("居中", "Center"); } }
         public static string SWallpaperFit { get { return T("适应", "Fit"); } }
@@ -581,6 +595,29 @@ namespace NasaApod
                         hero.ArchiveUrl = AbsUrl(arch);
                     }
                     hero.ImageUrl = AbsUrl(disp);
+                    return hero;
+                }
+            }
+            // The December 2026 template dropped the <figure> wrapper
+            // altogether: the hero now sits in a media-detail-hero__media
+            // block as an image rollover whose first <img> is the
+            // primary frame (the second is its annotated rollover
+            // partner). No link wraps it, so the archive URL is the
+            // derived content/dam twin of the display URL.
+            int mi = win.LastIndexOf("media-detail-hero__media", StringComparison.Ordinal);
+            if (mi >= 0)
+            {
+                string seg = win.Substring(mi, Math.Min(8000, win.Length - mi));
+                var im = Regex.Match(seg, "<img[^>]+src=\"([^\"]+)\"");
+                if (im.Success)
+                {
+                    var hero = new HeroMedia();
+                    string disp = HttpUtility.HtmlDecode(im.Groups[1].Value);
+                    hero.ImageUrl = AbsUrl(disp);
+                    string arch = disp.Replace("dynamicimage/assets/science/", "content/dam/science/");
+                    int q = arch.IndexOf('?');
+                    if (q >= 0) arch = arch.Substring(0, q);
+                    hero.ArchiveUrl = AbsUrl(arch);
                     return hero;
                 }
             }
@@ -1199,10 +1236,12 @@ namespace NasaApod
         private TextBox box;
         private CheckBox loginBox;
         private CheckBox hoverBox;
+        private ComboBox previewBox;
 
         public string PathText { get { return box.Text.Trim(); } }
         public bool LaunchChecked { get { return loginBox != null && loginBox.Checked; } }
         public bool HoverChecked { get { return hoverBox != null && hoverBox.Checked; } }
+        public bool PreviewFixedSelected { get { return previewBox != null && previewBox.SelectedIndex == 1; } }
 
         // firstRun: the one-time welcome (no startup checkbox, Cancel
         // means "use the default"). Otherwise this is the Settings
@@ -1220,7 +1259,7 @@ namespace NasaApod
             MaximizeBox = false;
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(520, firstRun ? 218 : 284);
+            ClientSize = new Size(520, firstRun ? 218 : 316);
 
             var msg = new Label();
             msg.Text = firstRun ? S.FirstMsg : S.SettingsMsg;
@@ -1264,7 +1303,22 @@ namespace NasaApod
                 hoverBox.Size = new Size(400, 24);
                 hoverBox.Checked = Settings.HoverPreview;
                 Controls.Add(hoverBox);
-                btnY = 206;
+
+                var previewLabel = new Label();
+                previewLabel.Text = S.SPreviewMode;
+                previewLabel.Location = new Point(14, 200);
+                previewLabel.Size = new Size(110, 23);
+                Controls.Add(previewLabel);
+
+                previewBox = new ComboBox();
+                previewBox.DropDownStyle = ComboBoxStyle.DropDownList;
+                previewBox.Items.Add(S.SPreviewFit);
+                previewBox.Items.Add(S.SPreviewFixed);
+                previewBox.Location = new Point(128, 198);
+                previewBox.Size = new Size(220, 23);
+                previewBox.SelectedIndex = Settings.MenuPreviewFixed ? 1 : 0;
+                Controls.Add(previewBox);
+                btnY = 238;
             }
 
             var choose = new Button();
@@ -2205,6 +2259,9 @@ namespace NasaApod
     class TrayApp : ApplicationContext
     {
         private NotifyIcon tray;
+        private ToolStripControlHost previewItem;
+        private Panel menuPicPanel;
+        private PictureBox menuPic;
         private ToolStripMenuItem titleItem;
         private ToolStripMenuItem updateItem;
         private ToolStripMenuItem wallpaperItem;
@@ -2258,9 +2315,29 @@ namespace NasaApod
 
             var menu = new ContextMenuStrip();
 
+            // The day's picture leads the menu as a real preview,
+            // the way BW's card and the Mac version's thumbnail item
+            // present it (Fred, 2026-12-01) — no longer squeezed
+            // into the title item as a 56-pixel icon. Display only,
+            // like the Mac thumbnail; shown once a picture exists.
+            menuPic = new PictureBox();
+            menuPic.SizeMode = PictureBoxSizeMode.Zoom;
+            menuPicPanel = new Panel();
+            menuPicPanel.BackColor = Color.Transparent;
+            menuPicPanel.Controls.Add(menuPic);
+            previewItem = new ToolStripControlHost(menuPicPanel);
+            previewItem.AutoSize = false;
+            previewItem.Visible = false;
+            menu.Items.Add(previewItem);
+
             titleItem = new ToolStripMenuItem(S.NoImageYet);
             titleItem.Click += delegate { RevealCurrent(); };
             menu.Items.Add(titleItem);
+
+            // The title names the current day; Refresh and below
+            // are actions — different groups, hence the break
+            // (Fred, 2026-12-01).
+            menu.Items.Add(new ToolStripSeparator());
 
             var refreshItem = new ToolStripMenuItem(S.MRefresh);
             refreshItem.Click += async delegate { await ManualRefresh(); };
@@ -2338,6 +2415,7 @@ namespace NasaApod
                 catch (Exception ex) { Core.Log("Create archive dir failed: " + ex.Message); }
             }
 
+            PreloadFromArchive();
             RefreshMenuState();
 
             if (NeedsFetch())
@@ -2391,9 +2469,60 @@ namespace NasaApod
             return DateTime.Now - Settings.LastFetch > TimeSpan.FromHours(12);
         }
 
-        private async Task SilentFetch()
+        // Startup preload (2.0.4, Fred's ask of 2026-12-01): fill the
+        // menu, tooltip and preview from the newest archived day
+        // before any fetch completes, so a slow or failed first fetch
+        // no longer leaves the tray showing "no image yet" (or, after
+        // a failed fetch, the bare error line). A successful fetch
+        // replaces the preloaded day as usual.
+        private void PreloadFromArchive()
         {
-            if (fetching) return;
+            try
+            {
+                var days = ArchiveScan.Scan(Settings.EffectiveDir());
+                for (int i = days.Count - 1; i >= 0; i--)
+                {
+                    ArchiveDay d = days[i];
+                    try
+                    {
+                        var result = new FetchResult();
+                        var info = new ApodInfo();
+                        info.Title = d.Title;
+                        info.Date = d.Date;
+                        info.Credit = d.Credit;
+                        info.Explanation = d.Explanation;
+                        result.Info = info;
+                        if (d.ImagePath != null && File.Exists(d.ImagePath))
+                        {
+                            using (var raw = Image.FromFile(d.ImagePath))
+                                result.DisplayImage = Core.TrimBlackBorders(new Bitmap(raw));
+                            result.ArchivePath = d.ImagePath;
+                        }
+                        else if (d.VideoPath != null && File.Exists(d.VideoPath))
+                        {
+                            info.IsVideo = true;
+                            info.VideoUrl = d.MediaUrl;
+                            result.VideoPath = d.VideoPath;
+                            result.ArchivePath = d.VideoPath;
+                            Image frame = ShellThumb.GetImage(d.VideoPath, 720);
+                            if (frame == null) continue;
+                            result.DisplayImage = Core.TrimBlackBorders(new Bitmap(frame));
+                            frame.Dispose();
+                        }
+                        else continue;
+                        current = result;
+                        Core.Log("Preloaded archive day " + d.Date);
+                        return;
+                    }
+                    catch (Exception ex) { Core.Log("Preload skipped " + d.Date + ": " + ex.Message); }
+                }
+            }
+            catch (Exception ex) { Core.Log("Preload failed: " + ex.Message); }
+        }
+
+        private async Task<FetchResult> SilentFetch()
+        {
+            if (fetching) return null;
             fetching = true;
             try
             {
@@ -2411,22 +2540,28 @@ namespace NasaApod
                     titleItem.Text = result.Error ?? S.Error;
                 }
                 RefreshMenuState();
+                return result;
             }
-            catch (Exception ex) { Core.Log("SilentFetch failed: " + ex.Message); }
+            catch (Exception ex) { Core.Log("SilentFetch failed: " + ex.Message); return null; }
             finally { fetching = false; }
         }
 
-        // The plugin's Refresh: compare the remembered date with
-        // NASA's latest, answer out loud, then fetch for real.
+        // The plugin's Refresh, reordered in 2.0.4: fetch first and
+        // announce only what the fetch actually did. The old order
+        // compared dates and cried success before the download had
+        // even run, so a fetch that then failed (the December 2026
+        // template change) still toasted "Update successfully".
         private async Task ManualRefresh()
         {
             if (fetching) return;
             string prev = Settings.StateDate();
-            string latest = await Core.PeekLatestDate();
-            if (latest == null) TimedMessage.Show(S.Error);
-            else if (prev != null && string.Compare(latest, prev, StringComparison.Ordinal) <= 0) TimedMessage.Show(S.MsgUpToDate);
-            else TimedMessage.Show(S.MsgUpdated);
-            await SilentFetch();
+            FetchResult result = await SilentFetch();
+            if (result == null || result.Error != null || result.Info == null)
+                TimedMessage.Show(S.Error);
+            else if (prev != null && string.Compare(result.Info.Date, prev, StringComparison.Ordinal) <= 0)
+                TimedMessage.Show(S.MsgUpToDate);
+            else
+                TimedMessage.Show(S.MsgUpdated);
             if (current != null && current.DisplayImage != null && preview != null && preview.Visible)
                 preview.ShowFor(current);
         }
@@ -2435,25 +2570,11 @@ namespace NasaApod
         {
             if (current != null && current.Info != null)
             {
-                titleItem.Text = current.Info.Title;
+                titleItem.Text = WrapTitle(current.Info.Title);
                 string trayText = "NASA APOD - " + current.Info.Title;
                 if (trayText.Length >= 64) trayText = trayText.Substring(0, 63);
                 tray.Text = trayText;
-                // The Mac version's menu carries a thumbnail of the
-                // day; the tray menu's title item carries one too.
-                if (current.DisplayImage != null)
-                {
-                    try
-                    {
-                        int w = 56;
-                        int h = Math.Max(16, (int)(w * (double)current.DisplayImage.Height / current.DisplayImage.Width));
-                        if (h > 42) { h = 42; w = Math.Max(16, (int)(h * (double)current.DisplayImage.Width / current.DisplayImage.Height)); }
-                        Image old = titleItem.Image;
-                        titleItem.Image = new Bitmap(current.DisplayImage, new Size(w, h));
-                        if (old != null) old.Dispose();
-                    }
-                    catch { }
-                }
+                UpdateMenuPreview();
                 if (wallpaperItem != null)
                 {
                     wallpaperItem.Enabled = !current.Info.IsVideo
@@ -2461,6 +2582,92 @@ namespace NasaApod
                         && File.Exists(current.ArchivePath);
                 }
             }
+        }
+
+        // The menu's preview picture, sized by the picture itself
+        // (Fred's pick of 2026-12-01, over a fixed frame or a
+        // cropped fill): fit inside 320x240 keeping the aspect,
+        // then the box hugs the result — a portrait day no longer
+        // leaves two white slabs beside it, and the menu's width
+        // falls to the title and action items. Nothing is cropped.
+        private void UpdateMenuPreview()
+        {
+            if (previewItem == null) return;
+            if (current == null || current.DisplayImage == null)
+            {
+                previewItem.Visible = false;
+                return;
+            }
+            Image img = current.DisplayImage;
+            menuPic.Image = img;
+            if (Settings.MenuPreviewFixed)
+            {
+                // The fixed frame: a 320x240 stage on the same dark
+                // ground as the hover preview, the picture centred
+                // whole inside it — BW's card without the arrows.
+                var dark = Color.FromArgb(24, 24, 28);
+                menuPicPanel.BackColor = dark;
+                menuPic.BackColor = dark;
+                menuPic.Location = new Point(10, 4);
+                menuPic.Size = new Size(320, 240);
+                menuPicPanel.Size = new Size(340, 248);
+            }
+            else
+            {
+                double scale = Math.Min(320.0 / Math.Max(1, img.Width), 240.0 / Math.Max(1, img.Height));
+                int w = Math.Max(1, (int)(img.Width * scale));
+                int h = Math.Max(1, (int)(img.Height * scale));
+                menuPicPanel.BackColor = Color.Transparent;
+                menuPic.BackColor = Color.Transparent;
+                menuPic.Location = new Point(10, 4);
+                menuPic.Size = new Size(w, h);
+                menuPicPanel.Size = new Size(w + 20, h + 8);
+            }
+            previewItem.Size = menuPicPanel.Size;
+            previewItem.Visible = true;
+        }
+
+        // The title item wraps instead of stretching the menu: at
+        // most two lines of about 42 characters, broken at word
+        // boundaries, the tail of an over-long title closed with
+        // an ellipsis (Fred's polish note, 2026-12-01). The tray
+        // tooltip keeps its own 64-char truncation.
+        private static string WrapTitle(string title)
+        {
+            if (string.IsNullOrEmpty(title) || title.Length <= 42) return title;
+            var words = title.Split(' ');
+            var lines = new System.Collections.Generic.List<string>();
+            string line = "";
+            foreach (string word in words)
+            {
+                string w = word;
+                while (w.Length > 42)
+                {
+                    if (line.Length > 0) { lines.Add(line); line = ""; }
+                    lines.Add(w.Substring(0, 42));
+                    w = w.Substring(42);
+                    if (lines.Count == 2) break;
+                }
+                if (lines.Count == 2) break;
+                if (line.Length == 0) line = w;
+                else if (line.Length + 1 + w.Length <= 42) line += " " + w;
+                else { lines.Add(line); line = w; }
+                if (lines.Count == 2) break;
+            }
+            if (lines.Count < 2 && line.Length > 0) lines.Add(line);
+            string joined = string.Join(" ", words);
+            string shown = string.Join("\r\n", lines.ToArray());
+            if (shown.Replace("\r\n", " ") != joined)
+            {
+                // Something was left over: close the last line with
+                // an ellipsis, trimming back to a word boundary.
+                string last = lines[1];
+                if (last.Length > 39) last = last.Substring(0, 39);
+                int sp = last.LastIndexOf(' ');
+                if (sp > 20) last = last.Substring(0, sp);
+                shown = lines[0] + "\r\n" + last + "…";
+            }
+            return shown;
         }
 
         private void ShowExplanation()
@@ -2569,6 +2776,7 @@ namespace NasaApod
                     Settings.SaveConf(Settings.ExpandHome(form.PathText));
                     Settings.LaunchAtLogin = form.LaunchChecked;
                     Settings.HoverPreview = form.HoverChecked;
+                    Settings.MenuPreviewFixed = form.PreviewFixedSelected;
                     RefreshMenuState();
                     var ignored = SilentFetch();
                 }

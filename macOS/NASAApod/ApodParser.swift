@@ -8,7 +8,9 @@
 //
 //  - The day's media hangs in the hero block in front of the entry's
 //    own title (`h2.display-48`): an `hds-media-inner` figure whose
-//    link is the original picture, or a <video> on video days.
+//    link is the original picture (the pre-2026-12 template), a
+//    media-detail-hero__media rollover image (the December 2026
+//    template), or a <video> on video days.
 //  - og:image is the site's template image and must NEVER be used;
 //    the image-article links elsewhere on the page are navigation
 //    for other days.
@@ -168,6 +170,24 @@ enum ApodParser {
                         .replacingOccurrences(of: "dynamicimage/assets/science/", with: "content/dam/science/")
                         .components(separatedBy: "?").first ?? display
                 }
+                return .image(displayURL: display, originalURL: original)
+            }
+        }
+
+        // The December 2026 template dropped the <figure> wrapper
+        // altogether: the hero now sits in a media-detail-hero__media
+        // block as an image rollover whose first <img> is the primary
+        // frame (the second is its annotated rollover partner). No
+        // link wraps it, so the original is the derived content/dam
+        // twin of the display URL.
+        if let mediaRange = win.range(of: "media-detail-hero__media", options: .backwards) {
+            let segEnd = after(mediaRange.lowerBound, by: 8000, in: win)
+            let seg = String(win[mediaRange.lowerBound..<segEnd])
+            if let imgMatch = firstMatch(#"<img[^>]+src="([^"]+)""#, in: seg) {
+                let display = htmlUnescape(imgMatch.groups[0])
+                let original = display
+                    .replacingOccurrences(of: "dynamicimage/assets/science/", with: "content/dam/science/")
+                    .components(separatedBy: "?").first ?? display
                 return .image(displayURL: display, originalURL: original)
             }
         }

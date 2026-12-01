@@ -105,6 +105,17 @@ public class Settings {
         set { defaults.set(newValue, forKey: Settings.HOVER_PREVIEW) }
     }
 
+    /// How the menu's preview picture is framed (2.0.4, Fred:
+    /// "adults take both"): false = the frame follows the picture
+    /// (the default — minimal margins, nothing cropped), true = a
+    /// fixed 320x240 frame on a dark backing, the way BW's preview
+    /// card presents its picture. Mirrors the Windows app's
+    /// MenuPreviewFixed setting.
+    var menuPreviewFixed: Bool {
+        get { defaults.bool(forKey: Settings.MENU_PREVIEW_FIXED) }
+        set { defaults.set(newValue, forKey: Settings.MENU_PREVIEW_FIXED) }
+    }
+
     /// Font size of the explanation text in the detail window,
     /// adjusted with the − / + buttons there. Default 14 (the
     /// original fixed 13 was small for reading at arm's length —
@@ -157,6 +168,7 @@ public class Settings {
 
     private static let SM_LOGIN_ENABLED_LEGACY = "SM_LOGIN_ENABLED"
     private static let HOVER_PREVIEW = "HoverPreview"
+    private static let MENU_PREVIEW_FIXED = "MenuPreviewFixed"
     private static let EXPLANATION_FONT_SIZE = "ExplanationFontSize"
     private static let DETAIL_PICTURE_HEIGHT = "DetailPictureHeight"
 }

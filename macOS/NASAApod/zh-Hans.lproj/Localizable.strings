@@ -9,6 +9,7 @@
 "View Explanation…" = "查看说明…";
 "Set as Wallpaper" = "设为壁纸";
 "Open Archive Folder" = "打开归档文件夹";
+"Open APOD Website" = "打开 APOD 网站";
 "Refresh" = "刷新";
 "Settings…" = "设置…";
 "Check for Updates..." = "检查更新...";
@@ -45,3 +46,6 @@
 "Center" = "居中";
 "Fit" = "适应";
 "Scroll to zoom · drag to look closer" = "滚轮放大 · 按住拖动看细节";
+"Menu preview" = "菜单预览图";
+"Frame follows picture" = "框随图走";
+"Fixed frame, dark backing" = "固定框＋深色衬底";

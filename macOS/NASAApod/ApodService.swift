@@ -127,6 +127,7 @@ class ApodService {
     // MARK: - Lifecycle
 
     func start() {
+        preloadFromArchive()
         refreshIfNeeded()
         timer = Timer.scheduledTimer(withTimeInterval: 30 * 60, repeats: true) { [weak self] _ in
             self?.refreshIfNeeded()
@@ -156,6 +157,63 @@ class ApodService {
         }
     }
 
+    /// Startup preload (2.0.4, Fred's ask of 2026-12-01): present
+    /// the newest archived day before any fetch completes, so a
+    /// slow or failed first fetch no longer leaves the menu on the
+    /// loading/error state while a good picture sits in the
+    /// archive. A successful fetch replaces it as usual.
+    private func preloadFromArchive() {
+        guard let dir = ApodConfig.effectiveArchiveDirectory() else { return }
+        guard let latest = ArchiveLibrary.load(from: dir).last(where: { $0.imageFile != nil || $0.videoFile != nil }) else { return }
+        var entry: ApodEntry
+        if let imageFile = latest.imageFile {
+            let media = latest.mediaURL ?? imageFile
+            entry = ApodEntry(date: latest.date, title: latest.title, credit: latest.credit,
+                              explanation: latest.explanation,
+                              kind: .image(displayURL: media, originalURL: media))
+            entry.localImageURL = imageFile
+            guard let image = NSImage(contentsOf: imageFile) else { return }
+            displayImage = image
+        } else if let videoFile = latest.videoFile {
+            entry = ApodEntry(date: latest.date, title: latest.title, credit: latest.credit,
+                              explanation: latest.explanation,
+                              kind: .video(url: latest.mediaURL ?? videoFile))
+            entry.localVideoURL = videoFile
+        } else {
+            return
+        }
+        state = .loaded(entry)
+        ApodLog.write("preloaded archive day \(latest.date)")
+        if entry.isVideo, let videoFile = latest.videoFile {
+            let date = entry.date
+            Task { [weak self] in
+                if let frame = await Self.firstFrame(for: videoFile) {
+                    await MainActor.run { [weak self] in
+                        // Fill the frame in only if the preloaded
+                        // entry is still the one on show.
+                        if self?.currentEntry?.date == date {
+                            self?.displayImage = frame
+                            self?.onChange?()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A failed fetch reports an error only when nothing is on
+    /// show; with a day already held (preloaded or fetched) the
+    /// menu keeps the good picture and the failure stays in the
+    /// log — the Windows app's behaviour, and the answer to the
+    /// menu crying "couldn't load" over a picture it already had.
+    private func failFetch(_ message: String) async {
+        if let held = currentEntry {
+            ApodLog.write("fetch failed, keeping \(held.date): \(message)")
+            return
+        }
+        await setState(.error(message))
+    }
+
     static func todayInNewYork() -> String {
         let formatter = DateFormatter()
         formatter.timeZone = TimeZone(identifier: "America/New_York")
@@ -175,13 +233,13 @@ class ApodService {
             page = text
         } catch {
             ApodLog.write("page fetch failed: \(error.localizedDescription)")
-            await setState(.error(error.localizedDescription))
+            await failFetch(error.localizedDescription)
             return
         }
 
         guard let hero = ApodParser.hero(in: page) else {
             ApodLog.write("hero extraction failed")
-            await setState(.error(NSLocalizedString("Could not find today's picture on the APOD page.", comment: "Error state")))
+            await failFetch(NSLocalizedString("Could not find today's picture on the APOD page.", comment: "Error state"))
             return
         }
 
@@ -193,7 +251,7 @@ class ApodService {
         case .video(let urlString):
             guard let videoURL = URL(string: urlString) else {
                 ApodLog.write("hero extraction failed")
-                await setState(.error(NSLocalizedString("Could not find today's picture on the APOD page.", comment: "Error state")))
+                await failFetch(NSLocalizedString("Could not find today's picture on the APOD page.", comment: "Error state"))
                 return
             }
             var entry = ApodEntry(date: date, title: title, credit: credit,
@@ -214,7 +272,7 @@ class ApodService {
         case .image(let displayString, let originalString):
             guard let displayURL = URL(string: displayString), let originalURL = URL(string: originalString) else {
                 ApodLog.write("hero extraction failed")
-                await setState(.error(NSLocalizedString("Could not find today's picture on the APOD page.", comment: "Error state")))
+                await failFetch(NSLocalizedString("Could not find today's picture on the APOD page.", comment: "Error state"))
                 return
             }
             var entry = ApodEntry(date: date, title: title, credit: credit,

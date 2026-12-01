@@ -124,16 +124,21 @@ class MenuController: NSObject {
             detail.isEnabled = false
             menu.addItem(detail)
         case .loaded(let entry):
-            let header = NSMenuItem(title: "\(entry.date)  \(entry.title)", action: nil, keyEquivalent: "")
-            header.attributedTitle = NSAttributedString(
-                string: "\(entry.date)  \(entry.title)",
-                attributes: [.font: NSFont.boldSystemFont(ofSize: 13)])
-            header.isEnabled = false
-            menu.addItem(header)
-
+            // The picture leads and the title under it names the
+            // day — the Windows menu's layout (Fred, 2026-12-01).
+            // No date prefix: it only lengthened the line. The
+            // title item itself reveals the day's file when
+            // clicked, like the Windows title item.
             if let image = service.displayImage {
                 menu.addItem(thumbnailItem(image: image))
             }
+
+            let title = NSMenuItem(title: entry.title, action: #selector(revealCurrentFile), keyEquivalent: "")
+            title.target = self
+            title.attributedTitle = NSAttributedString(
+                string: entry.title,
+                attributes: [.font: NSFont.boldSystemFont(ofSize: 13)])
+            menu.addItem(title)
 
             if entry.isVideo {
                 menu.addItem(disabledItem(NSLocalizedString("Today's entry is a video", comment: "Menu note on video days")))
@@ -151,13 +156,21 @@ class MenuController: NSObject {
                 }
             }
 
+        }
+
+        // The title names the current day; Refresh and below are
+        // actions — different groups, hence the break. Items and
+        // order match the Windows menu exactly (Fred, 2026-12-01):
+        // Refresh, the APOD site, Explanation, Wallpaper. (The
+        // old Open Archive Folder item went with the alignment —
+        // the title item now reveals the day's file instead.)
+        menu.addItem(NSMenuItem.separator())
+        menu.addItem(actionItem(NSLocalizedString("Refresh", comment: "Menu item"), #selector(refresh)))
+        menu.addItem(actionItem(NSLocalizedString("Open APOD Website", comment: "Menu item"), #selector(openAPODWebsite)))
+        if case .loaded = service.state {
             menu.addItem(actionItem(NSLocalizedString("View Explanation…", comment: "Menu item"), #selector(viewExplanation)))
             menu.addItem(wallpaperItem())
         }
-
-        menu.addItem(actionItem(NSLocalizedString("Open Archive Folder", comment: "Menu item"), #selector(openArchiveFolder),
-                                enabled: ApodConfig.effectiveArchiveDirectory() != nil))
-        menu.addItem(actionItem(NSLocalizedString("Refresh", comment: "Menu item"), #selector(refresh)))
 
         menu.addItem(NSMenuItem.separator())
 
@@ -183,14 +196,35 @@ class MenuController: NSObject {
     }
 
     private func thumbnailItem(image: NSImage) -> NSMenuItem {
-        let width: CGFloat = 320
-        let ratio = image.size.height > 0 ? image.size.width / image.size.height : 16.0 / 9.0
-        var height = width / max(ratio, 0.1)
-        height = min(max(height, 100), 240)
+        // The framing is a Settings choice (Fred, 2026-12-01:
+        // keep both, let the user choose). Default: the frame
+        // follows the picture — fit inside 320x240 keeping the
+        // aspect, then the view hugs the result, so a portrait
+        // leaves no side slabs and nothing is cropped. Optional:
+        // a fixed 320x240 frame on the hover panel's dark ground,
+        // the picture centred whole inside it, BW-card style.
+        let fixed = settings.menuPreviewFixed
+        let width: CGFloat
+        let height: CGFloat
+        if fixed {
+            width = 320
+            height = 240
+        } else {
+            let iw = max(image.size.width, 1)
+            let ih = max(image.size.height, 1)
+            let scale = min(320 / iw, 240 / ih)
+            width = (iw * scale).rounded()
+            height = (ih * scale).rounded()
+        }
         let imageView = NSImageView(frame: NSRect(x: 10, y: 4, width: width, height: height))
         imageView.image = image
         imageView.imageScaling = .scaleProportionallyUpOrDown
         let container = NSView(frame: NSRect(x: 0, y: 0, width: width + 20, height: height + 8))
+        if fixed {
+            container.wantsLayer = true
+            container.layer?.backgroundColor = NSColor(
+                red: 24.0 / 255, green: 24.0 / 255, blue: 28.0 / 255, alpha: 1).cgColor
+        }
         container.addSubview(imageView)
         let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         item.view = container
@@ -221,6 +255,22 @@ class MenuController: NSObject {
     @objc private func revealArchivedVideo(_ sender: NSMenuItem) {
         guard let url = sender.representedObject as? URL else { return }
         NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    /// The title item's action: reveal the day's archived file,
+    /// like the Windows title item. Falls back to the archive
+    /// folder itself when the day has no local file.
+    @objc private func revealCurrentFile() {
+        guard let entry = service.currentEntry else { return }
+        if let url = entry.localImageURL ?? entry.localVideoURL {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            openArchiveFolder()
+        }
+    }
+
+    @objc private func openAPODWebsite() {
+        NSWorkspace.shared.open(URL(string: "https://apod.nasa.gov/apod/")!)
     }
 
     /// "Set as Wallpaper" carries a submenu with the three fits;

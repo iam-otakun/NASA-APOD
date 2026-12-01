@@ -22,6 +22,7 @@ class SettingsWindowController: NSWindowController {
     private let settings = Settings()
     private let loginCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private let hoverCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    private let previewPopup = NSPopUpButton()
     private let approvalNote = NSTextField(labelWithString: "")
     private let openLoginItemsButton = NSButton(title: "", target: nil, action: nil)
     private let archiveCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
@@ -37,7 +38,7 @@ class SettingsWindowController: NSWindowController {
 
     convenience init() {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 268),
+            contentRect: NSRect(x: 0, y: 0, width: 560, height: 300),
             styleMask: [.titled, .closable],
             backing: .buffered, defer: false)
         window.title = NSLocalizedString("NASA APOD Settings", comment: "Settings window title")
@@ -74,6 +75,22 @@ class SettingsWindowController: NSWindowController {
         hoverCheckbox.target = self
         hoverCheckbox.action = #selector(toggleHover)
         stack.addArrangedSubview(hoverCheckbox)
+
+        // The menu preview's framing is the user's call (2.0.4,
+        // Fred: keep both, let the user choose): the frame follows
+        // the picture by default, or a fixed frame on a dark
+        // backing for those who like BW's card.
+        let previewRow = NSStackView()
+        previewRow.orientation = .horizontal
+        previewRow.spacing = 8
+        let previewLabel = NSTextField(labelWithString: NSLocalizedString("Menu preview", comment: "Settings label"))
+        previewPopup.addItem(withTitle: NSLocalizedString("Frame follows picture", comment: "Preview framing option"))
+        previewPopup.addItem(withTitle: NSLocalizedString("Fixed frame, dark backing", comment: "Preview framing option"))
+        previewPopup.target = self
+        previewPopup.action = #selector(changePreviewFraming)
+        previewRow.addArrangedSubview(previewLabel)
+        previewRow.addArrangedSubview(previewPopup)
+        stack.addArrangedSubview(previewRow)
 
         let separator = NSBox()
         separator.boxType = .separator
@@ -129,6 +146,7 @@ class SettingsWindowController: NSWindowController {
     private func refreshUI() {
         loginCheckbox.state = settings.launchAtLogin ? .on : .off
         hoverCheckbox.state = settings.hoverPreview ? .on : .off
+        previewPopup.selectItem(at: settings.menuPreviewFixed ? 1 : 0)
         let needsApproval = settings.launchAtLoginRequiresApproval
         approvalNote.isHidden = !needsApproval
         openLoginItemsButton.isHidden = !needsApproval
@@ -168,6 +186,10 @@ class SettingsWindowController: NSWindowController {
 
     @objc private func toggleHover() {
         settings.hoverPreview = hoverCheckbox.state == .on
+    }
+
+    @objc private func changePreviewFraming() {
+        settings.menuPreviewFixed = previewPopup.indexOfSelectedItem == 1
     }
 
     @objc private func openLoginItems() {
