@@ -1,0 +1,3 @@
+#!/bin/sh
+open "/Applications/NASA APOD.app"
+exit 0

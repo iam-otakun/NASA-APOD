@@ -1,5 +1,9 @@
 # Changelog / 更新日志
 
+## v2.1.1 — 2026-12-02
+
+- **Auto-update switch in Settings (Windows) / 设置里补上自动更新开关（Windows 版）**: the launch-time update check ran unconditionally, with no way to turn it off; Settings now carries the same checkbox its two brothers have — "Auto-check for updates (asks, then installs)" — default on. Turning it off stops the automatic check; the menu's manual Check for Updates keeps working either way. / 此前启动时的自动检查更新是无条件运行的，没有关掉的办法；设置里现补上与另外两兄弟同款的勾选项——「自动检查更新（确认后自动安装）」，默认开。关掉后不再自动检查；菜单里的手动「检查更新」不受影响。
+
 ## v2.1.0 — 2026-12-02
 
 - **UI language, chosen in Settings / 界面语言可在设置里选**: the apps are bilingual by design, so which language the interface speaks is now the user's choice, not the operating system's: Settings gains a UI language row — Follow system, 简体中文 or English — and the switch applies the moment it is saved, tray menu rebuilt on the spot. Fred's observation: living in one language's system does not mean wanting every app in that language. BingWallpaper and NetworkSwitch follow with the same row in their next versions, so the three apps stay consistent. / 程序本就是双语设计的，界面说什么语言由用户决定、不再由操作系统代劳：设置里新增「界面语言」一行——跟随系统、简体中文、English——保存即生效，托盘菜单当场重建。Fred 的出发点：住在一种语言的系统里，不代表想让每个程序都说那种语言。BingWallpaper 与 NetworkSwitch 将在各自下一版补上同一行，三兄弟保持一致。

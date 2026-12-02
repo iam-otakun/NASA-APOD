@@ -44,8 +44,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("NasaApod")]
 [assembly: AssemblyProduct("NASA APOD for Windows")]
-[assembly: AssemblyVersion("2.1.0.0")]
-[assembly: AssemblyFileVersion("2.1.0.0")]
+[assembly: AssemblyVersion("2.1.1.0")]
+[assembly: AssemblyFileVersion("2.1.1.0")]
 
 namespace NasaApod
 {
@@ -210,6 +210,16 @@ namespace NasaApod
         {
             get { return GetString("HoverPreview", "0") != "0"; }
             set { SetString("HoverPreview", value ? "1" : "0"); }
+        }
+
+        // Check GitHub for a newer release at launch (default on);
+        // the Settings checkbox, with the same wording and the same
+        // ask-then-install flow as NetworkSwitch (Fred, 2026-12-02:
+        // the three brothers alike).
+        public static bool AutoUpdate
+        {
+            get { return GetString("AutoUpdate", "1") != "0"; }
+            set { SetString("AutoUpdate", value ? "1" : "0"); }
         }
 
         // How the tray menu's preview picture is framed (2.0.4,
@@ -429,6 +439,7 @@ namespace NasaApod
         public static string TransFailed { get { return T("翻译失败，显示原文", "Translation failed — original shown"); } }
         public static string TransEnglishNote { get { return T("原文就是英文——在设置里选个翻译语言就能看译文", "Already in English — choose a translation language in Settings to see a translation"); } }
         public static string SUILang { get { return T("界面语言", "UI language"); } }
+        public static string SAutoUpdate { get { return T("自动检查更新（确认后自动安装）", "Auto-check for updates (asks, then installs)"); } }
 
         // The UI font follows the UI language (Fred, 2026-12-02:
         // English text set in Microsoft YaHei UI looks off — its
@@ -1297,6 +1308,7 @@ namespace NasaApod
         private TextBox box;
         private CheckBox loginBox;
         private CheckBox hoverBox;
+        private CheckBox updateBox;
         private ComboBox langCombo;
         private ComboBox uiLangCombo;
         private static readonly string[] LangCodes =
@@ -1305,6 +1317,7 @@ namespace NasaApod
         public string PathText { get { return box.Text.Trim(); } }
         public bool LaunchChecked { get { return loginBox != null && loginBox.Checked; } }
         public bool HoverChecked { get { return hoverBox != null && hoverBox.Checked; } }
+        public bool UpdateChecked { get { return updateBox != null && updateBox.Checked; } }
         public string LangCode
         {
             get
@@ -1339,7 +1352,7 @@ namespace NasaApod
             MaximizeBox = false;
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(520, firstRun ? 218 : 350);
+            ClientSize = new Size(520, firstRun ? 218 : 378);
 
             var msg = new Label();
             msg.Text = firstRun ? S.FirstMsg : S.SettingsMsg;
@@ -1384,6 +1397,13 @@ namespace NasaApod
                 hoverBox.Checked = Settings.HoverPreview;
                 Controls.Add(hoverBox);
 
+                updateBox = new CheckBox();
+                updateBox.Text = S.SAutoUpdate;
+                updateBox.Location = new Point(14, 196);
+                updateBox.Size = new Size(400, 24);
+                updateBox.Checked = Settings.AutoUpdate;
+                Controls.Add(updateBox);
+
                 // The preview's framing used to be picked here
                 // too; it lives in the menu now, under the title
                 // (Fred, 2026-12-01) — one place, picked where
@@ -1396,13 +1416,13 @@ namespace NasaApod
                 // moment Settings is saved (menu rebuilt).
                 var uiLangLabel = new Label();
                 uiLangLabel.Text = S.SUILang;
-                uiLangLabel.Location = new Point(14, 200);
+                uiLangLabel.Location = new Point(14, 228);
                 uiLangLabel.Size = new Size(180, 24);
                 Controls.Add(uiLangLabel);
 
                 uiLangCombo = new ComboBox();
                 uiLangCombo.DropDownStyle = ComboBoxStyle.DropDownList;
-                uiLangCombo.Location = new Point(198, 198);
+                uiLangCombo.Location = new Point(198, 226);
                 uiLangCombo.Size = new Size(160, 24);
                 uiLangCombo.Items.Add(S.STransLangAuto);
                 uiLangCombo.Items.Add("简体中文");
@@ -1418,13 +1438,13 @@ namespace NasaApod
                 // picked in the explanation window, not here.
                 var langLabel = new Label();
                 langLabel.Text = S.STransLang;
-                langLabel.Location = new Point(14, 232);
+                langLabel.Location = new Point(14, 260);
                 langLabel.Size = new Size(180, 24);
                 Controls.Add(langLabel);
 
                 langCombo = new ComboBox();
                 langCombo.DropDownStyle = ComboBoxStyle.DropDownList;
-                langCombo.Location = new Point(198, 230);
+                langCombo.Location = new Point(198, 258);
                 langCombo.Size = new Size(160, 24);
                 langCombo.Items.Add(S.STransLangAuto);
                 langCombo.Items.Add("简体中文");
@@ -1442,7 +1462,7 @@ namespace NasaApod
                 langCombo.SelectedIndex = sel;
                 Controls.Add(langCombo);
 
-                btnY = 272;
+                btnY = 300;
             }
 
             var choose = new Button();
@@ -3165,7 +3185,7 @@ namespace NasaApod
             timer.Start();
 
             AppUpdate.CleanupOld();
-            if (DateTime.Now - Settings.LastAppCheck > TimeSpan.FromHours(20))
+            if (Settings.AutoUpdate && DateTime.Now - Settings.LastAppCheck > TimeSpan.FromHours(20))
             {
                 var ignoredCheck = CheckForUpdates(false);
             }
@@ -3525,6 +3545,7 @@ namespace NasaApod
                     Settings.SaveConf(Settings.ExpandHome(form.PathText));
                     Settings.LaunchAtLogin = form.LaunchChecked;
                     Settings.HoverPreview = form.HoverChecked;
+                    Settings.AutoUpdate = form.UpdateChecked;
                     Settings.TranslationLanguage = form.LangCode;
                     bool langChanged = Settings.UILanguage != form.UILangCode;
                     Settings.UILanguage = form.UILangCode;
