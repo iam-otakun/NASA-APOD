@@ -25,6 +25,8 @@ class SettingsWindowController: NSWindowController {
     private let approvalNote = NSTextField(labelWithString: "")
     private let openLoginItemsButton = NSButton(title: "", target: nil, action: nil)
     private let archiveCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    private let uiPopup = NSPopUpButton()
+    private let transPopup = NSPopUpButton()
     private let pathField = NSTextField(string: "")
     private let chooseButton = NSButton(title: "", target: nil, action: nil)
     private let defaultButton = NSButton(title: "", target: nil, action: nil)
@@ -37,7 +39,7 @@ class SettingsWindowController: NSWindowController {
 
     convenience init() {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 263),
+            contentRect: NSRect(x: 0, y: 0, width: 560, height: 335),
             styleMask: [.titled, .closable],
             backing: .buffered, defer: false)
         window.title = NSLocalizedString("NASA APOD Settings", comment: "Settings window title")
@@ -74,6 +76,21 @@ class SettingsWindowController: NSWindowController {
         hoverCheckbox.target = self
         hoverCheckbox.action = #selector(toggleHover)
         stack.addArrangedSubview(hoverCheckbox)
+
+        // 2.1.0: the two language choices, mirroring the Windows
+        // Settings — the apps are bilingual by design, so which
+        // language the interface speaks, and which language the
+        // explanations are translated into, are the user's pick
+        // rather than the operating system's (Fred). The option
+        // names themselves stay in their own languages, as on
+        // Windows.
+        stack.addArrangedSubview(languageRow(
+            label: NSLocalizedString("UI language", comment: "Settings row label"),
+            popup: uiPopup, action: #selector(uiLanguageChanged)))
+        stack.addArrangedSubview(languageRow(
+            label: NSLocalizedString("Explanation translation language", comment: "Settings row label"),
+            popup: transPopup, action: #selector(transLanguageChanged)))
+        fillLanguagePopups()
 
         // The menu preview's framing is picked in the menu itself
         // (Menu Preview Style, under the title). It also lived
@@ -131,9 +148,37 @@ class SettingsWindowController: NSWindowController {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    /// The language codes behind the two popups, in menu order;
+    /// "" is "follow the system" in both.
+    private static let uiLanguageCodes = ["", "zh-Hans", "en"]
+    private static let transLanguageCodes = ["", "zh-Hans", "zh-Hant", "en", "ja", "ko", "fr", "de", "es", "ru"]
+
+    private func languageRow(label: String, popup: NSPopUpButton, action: Selector) -> NSStackView {
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.spacing = 8
+        let field = NSTextField(labelWithString: label)
+        field.translatesAutoresizingMaskIntoConstraints = false
+        field.widthAnchor.constraint(equalToConstant: 210).isActive = true
+        popup.target = self
+        popup.action = action
+        row.addArrangedSubview(field)
+        row.addArrangedSubview(popup)
+        return row
+    }
+
+    private func fillLanguagePopups() {
+        let follow = NSLocalizedString("Follow system", comment: "Language choice")
+        uiPopup.addItems(withTitles: [follow, "简体中文", "English"])
+        transPopup.addItems(withTitles: [follow, "简体中文", "繁體中文", "English",
+                                         "日本語", "한국어", "Français", "Deutsch", "Español", "Русский"])
+    }
+
     private func refreshUI() {
         loginCheckbox.state = settings.launchAtLogin ? .on : .off
         hoverCheckbox.state = settings.hoverPreview ? .on : .off
+        uiPopup.selectItem(at: Self.uiLanguageCodes.firstIndex(of: settings.uiLanguage) ?? 0)
+        transPopup.selectItem(at: Self.transLanguageCodes.firstIndex(of: settings.translationLanguage) ?? 0)
         let needsApproval = settings.launchAtLoginRequiresApproval
         approvalNote.isHidden = !needsApproval
         openLoginItemsButton.isHidden = !needsApproval
@@ -179,6 +224,34 @@ class SettingsWindowController: NSWindowController {
         if let url = URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension") {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    // MARK: - Languages (2.1.0)
+
+    /// The interface language takes effect through the standard
+    /// AppleLanguages default — the same mechanism as the
+    /// system's own per-app language choice — which is read at
+    /// launch, so the app relaunches itself: a silent relaunch is
+    /// this menu-bar app's normal way of coming back.
+    @objc private func uiLanguageChanged() {
+        let code = Self.uiLanguageCodes[max(0, min(uiPopup.indexOfSelectedItem, Self.uiLanguageCodes.count - 1))]
+        guard code != settings.uiLanguage else { return }
+        settings.uiLanguage = code
+        if code.isEmpty {
+            UserDefaults.standard.removeObject(forKey: "AppleLanguages")
+        } else {
+            UserDefaults.standard.set([code], forKey: "AppleLanguages")
+        }
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/sh")
+        task.arguments = ["-c", "sleep 1; open \"\(Bundle.main.bundlePath)\""]
+        try? task.run()
+        NSApp.terminate(nil)
+    }
+
+    @objc private func transLanguageChanged() {
+        let code = Self.transLanguageCodes[max(0, min(transPopup.indexOfSelectedItem, Self.transLanguageCodes.count - 1))]
+        settings.translationLanguage = code
     }
 
     // MARK: - Archive folder

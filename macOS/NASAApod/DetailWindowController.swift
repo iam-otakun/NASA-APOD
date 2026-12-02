@@ -33,7 +33,17 @@ class DetailWindowController: NSWindowController {
     private let wallpaperButton = NSButton(title: "", target: nil, action: nil)
     private let fontMinusButton = NSButton(title: "", target: nil, action: nil)
     private let fontPlusButton = NSButton(title: "", target: nil, action: nil)
+    private let modeControl = NSSegmentedControl()
     private let settings = Settings()
+
+    // Translation (2.1.0): the mode bar's three presentations of
+    // the explanation, rendered by renderText() with a generation
+    // counter so a slow translation for a day already navigated
+    // away from cannot land. cleanSubText is the date-and-credit
+    // line without the failure note a failed render appends.
+    private var translationMode: String { settings.translationMode }
+    private var renderGen = 0
+    private var cleanSubText = ""
 
     private var entries: [ArchivedEntry] = []
     private var index: Int = 0
@@ -173,21 +183,42 @@ class DetailWindowController: NSWindowController {
         scroll.documentView = explanationView
         textPane.addSubview(scroll)
 
-        // 2.0.2: pin the text view's width to the scroll view's clip
-        // view. Without this the text container's width is never
-        // bounded by anything: the explanation laid out at its
-        // natural unwrapped width, the scroll view clipped the
-        // overflow instead of wrapping it, and the resizable window
-        // grew sideways to match — the near-full-screen window with
-        // screen-wide lines Fred reported. With the width anchored,
-        // the text wraps at the window's width (the Windows form's
-        // behaviour) and only the height scrolls.
-        explanationView.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            explanationView.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
-            explanationView.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
-            explanationView.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor)
-        ])
+        // 2.1.0: the translation mode bar under the date line —
+        // the Windows explanation window's three buttons as one
+        // native segmented control. The pick is remembered in
+        // Settings; bilingual (sentence by sentence) is the
+        // default, Fred's choice: the original stays on screen
+        // and a bad machine translation indicts itself.
+        modeControl.segmentCount = 3
+        modeControl.setLabel(NSLocalizedString("Original", comment: "Translation mode"), forSegment: 0)
+        modeControl.setLabel(NSLocalizedString("Bilingual", comment: "Translation mode"), forSegment: 1)
+        modeControl.setLabel(NSLocalizedString("Translation", comment: "Translation mode"), forSegment: 2)
+        modeControl.segmentStyle = .rounded
+        modeControl.segmentDistribution = .fillEqually
+        modeControl.selectedSegment = Self.segment(forMode: translationMode)
+        modeControl.target = self
+        modeControl.action = #selector(modeChanged)
+        modeControl.translatesAutoresizingMaskIntoConstraints = false
+        textPane.addSubview(modeControl)
+
+        // The text view is sized the classic frame-based way —
+        // isVerticallyResizable plus the .width autoresizing mask
+        // plus widthTracksTextView above: the scroll view sets its
+        // width to the clip view's width (so the text wraps at the
+        // window's width) and its height to the laid-out text (so
+        // the overflow scrolls). Do NOT put Auto Layout
+        // constraints on the text view: 2.0.2 pinned its width to
+        // the clip view to fix the unwrapped-width window growth,
+        // but under constraints the text view's height collapses
+        // and the scroll view sees no overflow at all — the text
+        // was clipped at the visible height with no way to scroll
+        // to the rest (Fred, 2026-12-02, reading the longer
+        // bilingual text). A standalone harness replicating this
+        // setup measured it: constraints — frame height 0,
+        // scroller knob 0; frame-based — frame height beyond the
+        // clip, knob 0.51. The 2.0.2 growth cannot recur through
+        // this path: a frame-sized document view feeds no
+        // intrinsic width back into the layout system.
 
         let bar = NSStackView()
         bar.orientation = .horizontal
@@ -260,7 +291,11 @@ class DetailWindowController: NSWindowController {
             subLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             subLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
 
-            scroll.topAnchor.constraint(equalTo: subLabel.bottomAnchor, constant: 10),
+            modeControl.topAnchor.constraint(equalTo: subLabel.bottomAnchor, constant: 8),
+            modeControl.leadingAnchor.constraint(equalTo: textPane.leadingAnchor),
+            modeControl.trailingAnchor.constraint(equalTo: textPane.trailingAnchor),
+
+            scroll.topAnchor.constraint(equalTo: modeControl.bottomAnchor, constant: 10),
             scroll.leadingAnchor.constraint(equalTo: textPane.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: textPane.trailingAnchor),
 
@@ -334,8 +369,9 @@ class DetailWindowController: NSWindowController {
             sub += "   ·   " + entry.credit.replacingOccurrences(of: "Credit: ", with: "")
         }
         subLabel.stringValue = sub
-        explanationView.string = entry.explanation
-        explanationView.scrollToBeginningOfDocument(nil)
+        cleanSubText = sub
+        modeControl.selectedSegment = Self.segment(forMode: translationMode)
+        renderText()
         positionLabel.stringValue = "\(index + 1) / \(entries.count)"
         prevButton.isEnabled = index > 0
         nextButton.isEnabled = index < entries.count - 1
@@ -376,6 +412,109 @@ class DetailWindowController: NSWindowController {
                 }
             }
         }
+    }
+
+    // MARK: - Translation (2.1.0)
+
+    private static func segment(forMode mode: String) -> Int {
+        switch mode {
+        case "original": return 0
+        case "translated": return 2
+        default: return 1
+        }
+    }
+
+    @objc private func modeChanged() {
+        let modes = ["original", "bilingual", "translated"]
+        let picked = modes[max(0, min(modeControl.selectedSegment, 2))]
+        if picked != settings.translationMode {
+            settings.translationMode = picked
+        }
+        renderText()
+    }
+
+    /// Show the current day's explanation in the picked mode —
+    /// the Windows RenderText, step for step: original at once;
+    /// a cached translation at once; otherwise the original under
+    /// a "Translating…" line while the engines work, and the
+    /// original again (with the failure noted on the date line)
+    /// if both engines fail.
+    private func renderText() {
+        guard let entry = current else { return }
+        let source = entry.explanation
+        renderGen += 1
+        let gen = renderGen
+        subLabel.stringValue = cleanSubText
+        explanationView.string = source
+        explanationView.scrollToBeginningOfDocument(nil)
+        if translationMode == "original" { return }
+        let lang = Translator.targetLang()
+        if source.trimmingCharacters(in: .whitespaces).isEmpty { return }
+        if lang == "en" {
+            // Nothing to translate into — say so on the date line
+            // instead of silently showing the original (Fred,
+            // 2026-12-02: a silent no-op reads as a broken feature).
+            subLabel.stringValue = cleanSubText + " · "
+                + NSLocalizedString("Already in English — choose a translation language in Settings to see a translation", comment: "Translation note")
+            return
+        }
+        let paras = Translator.splitParagraphs(source)
+        if paras.isEmpty { return }
+        if let cache = Translator.loadCache(date: entry.date, lang: lang, sourceText: source) {
+            explanationView.string = buildDisplay(cache, lang: lang)
+            explanationView.scrollToBeginningOfDocument(nil)
+            return
+        }
+        explanationView.string = NSLocalizedString("Translating…", comment: "Translation in progress")
+            + "\n\n" + source
+        let flat = paras.flatMap { $0 }
+        let date = entry.date
+        Task { [weak self] in
+            let translated = await Translator.translate(flat, targetLang: lang)
+            await MainActor.run {
+                guard let self, gen == self.renderGen, self.current?.date == date else { return }
+                guard let translated, translated.count == flat.count else {
+                    self.explanationView.string = source
+                    self.explanationView.scrollToBeginningOfDocument(nil)
+                    self.subLabel.stringValue = self.cleanSubText + " · "
+                        + NSLocalizedString("Translation failed — original shown", comment: "Translation failure note")
+                    return
+                }
+                Translator.saveCache(date: date, lang: lang, sourceText: source,
+                                     paras: paras, flatTranslated: translated)
+                if let fresh = Translator.loadCache(date: date, lang: lang, sourceText: source) {
+                    self.explanationView.string = self.buildDisplay(fresh, lang: lang)
+                    self.explanationView.scrollToBeginningOfDocument(nil)
+                }
+            }
+        }
+    }
+
+    /// Assemble a cached translation for display: bilingual
+    /// stacks each English sentence over its translation;
+    /// translated rejoins each paragraph's sentences (no spaces
+    /// in Chinese, Japanese or Korean).
+    private func buildDisplay(_ cache: Translator.CacheFile, lang: String) -> String {
+        var out = ""
+        var k = 0
+        let noSpace = lang.hasPrefix("zh") || lang == "ja" || lang == "ko"
+        for count in cache.paraCounts {
+            if translationMode == "bilingual" {
+                for _ in 0..<count {
+                    let pair = cache.pairs[k]; k += 1
+                    if !out.isEmpty { out += "\n\n" }
+                    out += pair.en + "\n" + pair.zh
+                }
+            } else {
+                if !out.isEmpty { out += "\n\n" }
+                for j in 0..<count {
+                    let pair = cache.pairs[k]; k += 1
+                    if j > 0 && !noSpace { out += " " }
+                    out += pair.zh
+                }
+            }
+        }
+        return out
     }
 
     // MARK: - Picture zoom (2.0.3)

@@ -50,3 +50,12 @@
 "Frame follows picture" = "框随图走";
 "Fixed frame, dark backing" = "固定框＋深色衬底";
 "Menu Preview Style" = "预览图样式";
+"Original" = "原文";
+"Bilingual" = "逐句对照";
+"Translation" = "译文";
+"Translating…" = "正在翻译…";
+"Translation failed — original shown" = "翻译失败，显示原文";
+"UI language" = "界面语言";
+"Explanation translation language" = "说明文字的翻译语言";
+"Follow system" = "跟随系统";
+"Already in English — choose a translation language in Settings to see a translation" = "原文就是英文——在设置里选个翻译语言就能看译文";

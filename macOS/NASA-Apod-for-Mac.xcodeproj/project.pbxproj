@@ -15,6 +15,7 @@
 		DA11CE000000000000000306 /* DetailWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA11CE000000000000000206 /* DetailWindowController.swift */; };
 		DA11CE000000000000000307 /* SettingsWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA11CE000000000000000207 /* SettingsWindowController.swift */; };
 		DA11CE000000000000000308 /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA11CE000000000000000208 /* Settings.swift */; };
+		DA11CE000000000000000312 /* Translator.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA11CE000000000000000215 /* Translator.swift */; };
 		DA11CE000000000000000309 /* AppUpdateManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA11CE000000000000000209 /* AppUpdateManager.swift */; };
 		DA11CE00000000000000030A /* DownloadManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA11CE00000000000000020A /* DownloadManager.swift */; };
 		DA11CE00000000000000030B /* FileHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA11CE00000000000000020B /* FileHandler.swift */; };
@@ -36,6 +37,7 @@
 		DA11CE000000000000000206 /* DetailWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetailWindowController.swift; sourceTree = "<group>"; };
 		DA11CE000000000000000207 /* SettingsWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsWindowController.swift; sourceTree = "<group>"; };
 		DA11CE000000000000000208 /* Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Settings.swift; sourceTree = "<group>"; };
+		DA11CE000000000000000215 /* Translator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Translator.swift; sourceTree = "<group>"; };
 		DA11CE000000000000000209 /* AppUpdateManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdateManager.swift; sourceTree = "<group>"; };
 		DA11CE00000000000000020A /* DownloadManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadManager.swift; sourceTree = "<group>"; };
 		DA11CE00000000000000020B /* FileHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileHandler.swift; sourceTree = "<group>"; };
@@ -89,6 +91,7 @@
 				DA11CE000000000000000206 /* DetailWindowController.swift */,
 				DA11CE000000000000000207 /* SettingsWindowController.swift */,
 				DA11CE000000000000000208 /* Settings.swift */,
+				DA11CE000000000000000215 /* Translator.swift */,
 				DA11CE000000000000000209 /* AppUpdateManager.swift */,
 				DA11CE00000000000000020A /* DownloadManager.swift */,
 				DA11CE00000000000000020B /* FileHandler.swift */,
@@ -180,6 +183,7 @@
 				DA11CE000000000000000306 /* DetailWindowController.swift in Sources */,
 				DA11CE000000000000000307 /* SettingsWindowController.swift in Sources */,
 				DA11CE000000000000000308 /* Settings.swift in Sources */,
+				DA11CE000000000000000312 /* Translator.swift in Sources */,
 				DA11CE000000000000000309 /* AppUpdateManager.swift in Sources */,
 				DA11CE00000000000000030A /* DownloadManager.swift in Sources */,
 				DA11CE00000000000000030B /* FileHandler.swift in Sources */,
@@ -242,7 +246,7 @@
 				GCC_WARN_UNDECLARED_SELECTOR = YES;
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 2.0.5;
+				MARKETING_VERSION = 2.1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -285,7 +289,7 @@
 				GCC_WARN_UNDECLARED_SELECTOR = YES;
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 2.0.5;
+				MARKETING_VERSION = 2.1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = macosx;

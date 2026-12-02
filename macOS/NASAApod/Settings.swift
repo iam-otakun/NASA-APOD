@@ -166,7 +166,39 @@ public class Settings {
         }
     }
 
+    /// How the explanation window presents the text (2.1.0):
+    /// "original", "bilingual" (the default — sentence by
+    /// sentence, English over translation) or "translated".
+    /// Picked on the mode bar in the window itself and remembered
+    /// here; mirrors the Windows app's TranslationMode.
+    var translationMode: String {
+        get { defaults.string(forKey: Settings.TRANSLATION_MODE) ?? "bilingual" }
+        set { defaults.set(newValue, forKey: Settings.TRANSLATION_MODE) }
+    }
+
+    /// The language explanations are translated into (2.1.0).
+    /// Empty means "follow the system", the Translator maps the
+    /// system language onto an engine code. Mirrors the Windows
+    /// app's TranslationLanguage.
+    var translationLanguage: String {
+        get { defaults.string(forKey: Settings.TRANSLATION_LANGUAGE) ?? "" }
+        set { defaults.set(newValue, forKey: Settings.TRANSLATION_LANGUAGE) }
+    }
+
+    /// The interface language (2.1.0): "" follows the system,
+    /// otherwise "zh-Hans" or "en". The Settings window applies
+    /// it through the standard AppleLanguages default and
+    /// relaunches, the same mechanism as the system's own
+    /// per-app language choice. Mirrors the Windows UILanguage.
+    var uiLanguage: String {
+        get { defaults.string(forKey: Settings.UI_LANGUAGE) ?? "" }
+        set { defaults.set(newValue, forKey: Settings.UI_LANGUAGE) }
+    }
+
     private static let SM_LOGIN_ENABLED_LEGACY = "SM_LOGIN_ENABLED"
+    private static let TRANSLATION_MODE = "TranslationMode"
+    private static let TRANSLATION_LANGUAGE = "TranslationLanguage"
+    private static let UI_LANGUAGE = "UILanguage"
     private static let HOVER_PREVIEW = "HoverPreview"
     private static let MENU_PREVIEW_FIXED = "MenuPreviewFixed"
     private static let EXPLANATION_FONT_SIZE = "ExplanationFontSize"

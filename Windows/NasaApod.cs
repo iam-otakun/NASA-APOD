@@ -44,8 +44,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("NasaApod")]
 [assembly: AssemblyProduct("NASA APOD for Windows")]
-[assembly: AssemblyVersion("2.0.5.0")]
-[assembly: AssemblyFileVersion("2.0.5.0")]
+[assembly: AssemblyVersion("2.1.0.0")]
+[assembly: AssemblyFileVersion("2.1.0.0")]
 
 namespace NasaApod
 {
@@ -223,6 +223,39 @@ namespace NasaApod
             set { SetString("MenuPreviewFixed", value ? "1" : "0"); }
         }
 
+        // Explanation translation (2.1.0): the display mode is
+        // picked in the explanation window itself, where it is
+        // used, and remembered here — "original" / "bilingual"
+        // (sentence pairs, the default) / "translated".
+        public static string TranslationMode
+        {
+            get
+            {
+                string v = GetString("TranslationMode", "bilingual");
+                if (v != "original" && v != "translated") v = "bilingual";
+                return v;
+            }
+            set { SetString("TranslationMode", value); }
+        }
+
+        // Explanation translation target language: "" follows the
+        // system UI language; anything else is a language code
+        // ("zh-Hans", "ja", ...) picked in Settings.
+        public static string TranslationLanguage
+        {
+            get { return GetString("TranslationLanguage", ""); }
+            set { SetString("TranslationLanguage", value ?? ""); }
+        }
+
+        // UI language override (2.1.0, Fred 2026-12-02): "" follows
+        // the system, "zh-Hans" / "en" pin the interface language —
+        // the bilingual UI is the user's choice, not the OS's.
+        public static string UILanguage
+        {
+            get { return GetString("UILanguage", ""); }
+            set { SetString("UILanguage", value ?? ""); }
+        }
+
         // Explanation text size in the detail window, adjusted with
         // the − / + buttons in that window and remembered here.
         // Same range and step as the macOS edition (Fred settled
@@ -308,10 +341,20 @@ namespace NasaApod
 
     static class S
     {
-        public static readonly bool Zh = DetectZh();
+        private static bool zh = DetectZh();
+
+        public static bool Zh { get { return zh; } }
+
+        // Re-resolve after the Settings dialog changes UILanguage;
+        // every string property reads Zh live, and the tray menu is
+        // rebuilt by the caller, so the switch lands at once.
+        public static void ReloadLanguage() { zh = DetectZh(); }
 
         private static bool DetectZh()
         {
+            string ui = Settings.UILanguage;
+            if (ui == "zh-Hans") return true;
+            if (ui == "en") return false;
             string ov = Environment.GetEnvironmentVariable("APOD_LANG");
             if (!string.IsNullOrEmpty(ov)) return ov.Trim().ToLowerInvariant().StartsWith("zh");
             return CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
@@ -379,6 +422,24 @@ namespace NasaApod
         public static string MVideoNote { get { return T("今日条目是视频", "Today's entry is a video"); } }
         public static string WallpaperSet { get { return T("已设为壁纸", "Wallpaper set"); } }
         public static string ZoomHint { get { return T("滚轮放大 · 按住拖动看细节", "Scroll to zoom · drag to look closer"); } }
+        public static string TransOriginal { get { return T("原文", "Original"); } }
+        public static string TransBilingual { get { return T("逐句对照", "Bilingual"); } }
+        public static string TransTranslated { get { return T("译文", "Translation"); } }
+        public static string Translating { get { return T("正在翻译…", "Translating..."); } }
+        public static string TransFailed { get { return T("翻译失败，显示原文", "Translation failed — original shown"); } }
+        public static string TransEnglishNote { get { return T("原文就是英文——在设置里选个翻译语言就能看译文", "Already in English — choose a translation language in Settings to see a translation"); } }
+        public static string SUILang { get { return T("界面语言", "UI language"); } }
+
+        // The UI font follows the UI language (Fred, 2026-12-02:
+        // English text set in Microsoft YaHei UI looks off — its
+        // Latin glyphs are wide and crude next to Segoe UI, and on
+        // an English Windows YaHei may not even be installed, so
+        // GDI substitutes something worse). Chinese UI keeps YaHei
+        // UI; English UI gets Segoe UI, the Windows-native face.
+        public static Font UIFont(float size) { return new Font(Zh ? "Microsoft YaHei UI" : "Segoe UI", size); }
+        public static Font UIFont(float size, FontStyle style) { return new Font(Zh ? "Microsoft YaHei UI" : "Segoe UI", size, style); }
+        public static string STransLang { get { return T("说明文字的翻译语言", "Explanation translation language"); } }
+        public static string STransLangAuto { get { return T("跟随系统", "Follow system"); } }
     }
 
     // ------------------------------------------------------------------
@@ -1236,9 +1297,30 @@ namespace NasaApod
         private TextBox box;
         private CheckBox loginBox;
         private CheckBox hoverBox;
+        private ComboBox langCombo;
+        private ComboBox uiLangCombo;
+        private static readonly string[] LangCodes =
+            { "", "zh-Hans", "zh-Hant", "en", "ja", "ko", "fr", "de", "es", "ru" };
+        private static readonly string[] UILangCodes = { "", "zh-Hans", "en" };
         public string PathText { get { return box.Text.Trim(); } }
         public bool LaunchChecked { get { return loginBox != null && loginBox.Checked; } }
         public bool HoverChecked { get { return hoverBox != null && hoverBox.Checked; } }
+        public string LangCode
+        {
+            get
+            {
+                if (langCombo == null || langCombo.SelectedIndex < 0) return "";
+                return LangCodes[langCombo.SelectedIndex];
+            }
+        }
+        public string UILangCode
+        {
+            get
+            {
+                if (uiLangCombo == null || uiLangCombo.SelectedIndex < 0) return "";
+                return UILangCodes[uiLangCombo.SelectedIndex];
+            }
+        }
 
         // firstRun: the one-time welcome (no startup checkbox, Cancel
         // means "use the default"). Otherwise this is the Settings
@@ -1252,11 +1334,12 @@ namespace NasaApod
             // (Fred, 2026-11-30). The tray icon already did this.
             try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch { }
+            Font = S.UIFont(9f);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(520, firstRun ? 218 : 286);
+            ClientSize = new Size(520, firstRun ? 218 : 350);
 
             var msg = new Label();
             msg.Text = firstRun ? S.FirstMsg : S.SettingsMsg;
@@ -1305,7 +1388,61 @@ namespace NasaApod
                 // too; it lives in the menu now, under the title
                 // (Fred, 2026-12-01) — one place, picked where
                 // it is used.
-                btnY = 208;
+
+                // UI language (2.1.0, Fred 2026-12-02): the app is
+                // bilingual by design, so which language the menus
+                // and dialogs speak is the user's choice — follow
+                // the system, or pin Chinese / English. Applies the
+                // moment Settings is saved (menu rebuilt).
+                var uiLangLabel = new Label();
+                uiLangLabel.Text = S.SUILang;
+                uiLangLabel.Location = new Point(14, 200);
+                uiLangLabel.Size = new Size(180, 24);
+                Controls.Add(uiLangLabel);
+
+                uiLangCombo = new ComboBox();
+                uiLangCombo.DropDownStyle = ComboBoxStyle.DropDownList;
+                uiLangCombo.Location = new Point(198, 198);
+                uiLangCombo.Size = new Size(160, 24);
+                uiLangCombo.Items.Add(S.STransLangAuto);
+                uiLangCombo.Items.Add("简体中文");
+                uiLangCombo.Items.Add("English");
+                int uiSel = 0;
+                for (int i = 0; i < UILangCodes.Length; i++)
+                    if (UILangCodes[i] == Settings.UILanguage) { uiSel = i; break; }
+                uiLangCombo.SelectedIndex = uiSel;
+                Controls.Add(uiLangCombo);
+
+                // Translation target language (2.1.0): follows the
+                // system by default; the display mode itself is
+                // picked in the explanation window, not here.
+                var langLabel = new Label();
+                langLabel.Text = S.STransLang;
+                langLabel.Location = new Point(14, 232);
+                langLabel.Size = new Size(180, 24);
+                Controls.Add(langLabel);
+
+                langCombo = new ComboBox();
+                langCombo.DropDownStyle = ComboBoxStyle.DropDownList;
+                langCombo.Location = new Point(198, 230);
+                langCombo.Size = new Size(160, 24);
+                langCombo.Items.Add(S.STransLangAuto);
+                langCombo.Items.Add("简体中文");
+                langCombo.Items.Add("繁體中文");
+                langCombo.Items.Add("English");
+                langCombo.Items.Add("日本語");
+                langCombo.Items.Add("한국어");
+                langCombo.Items.Add("Français");
+                langCombo.Items.Add("Deutsch");
+                langCombo.Items.Add("Español");
+                langCombo.Items.Add("Русский");
+                int sel = 0;
+                for (int i = 0; i < LangCodes.Length; i++)
+                    if (LangCodes[i] == Settings.TranslationLanguage) { sel = i; break; }
+                langCombo.SelectedIndex = sel;
+                Controls.Add(langCombo);
+
+                btnY = 272;
             }
 
             var choose = new Button();
@@ -1358,6 +1495,8 @@ namespace NasaApod
         {
             var form = new Form();
             form.Text = "NASA APOD";
+            try { form.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
+            catch { }
             form.FormBorderStyle = FormBorderStyle.FixedDialog;
             form.MaximizeBox = false;
             form.MinimizeBox = false;
@@ -1690,7 +1829,7 @@ namespace NasaApod
 
             pctLabel = new Label();
             pctLabel.AutoSize = true;
-            pctLabel.Font = new Font("Microsoft YaHei UI", 9f);
+            pctLabel.Font = S.UIFont(9f);
             pctLabel.ForeColor = Color.White;
             pctLabel.BackColor = Color.FromArgb(70, 70, 74);
             pctLabel.Padding = new Padding(6, 2, 6, 2);
@@ -1699,7 +1838,7 @@ namespace NasaApod
 
             hintLabel = new Label();
             hintLabel.AutoSize = true;
-            hintLabel.Font = new Font("Microsoft YaHei UI", 9f);
+            hintLabel.Font = S.UIFont(9f);
             hintLabel.ForeColor = Color.White;
             hintLabel.BackColor = Color.FromArgb(70, 70, 74);
             hintLabel.Padding = new Padding(8, 3, 8, 3);
@@ -1885,6 +2024,426 @@ namespace NasaApod
         }
     }
 
+    // ------------------------------------------------------------------
+    // Explanation translation (2.1.0): the engine is its own layer,
+    // walled off from the rest of the app so it can be swapped
+    // without touching anything else. Fred's "three insurances":
+    // Microsoft first (the free Bing Translator web endpoint —
+    // the same Microsoft engine, reachable direct from China, no
+    // key; the old Edge auth endpoint was retired and answers
+    // 404 as of 2026-12), Google's free endpoint as fallback.
+    // Only NASA's public text is ever sent. Results are cached per
+    // date + language under the state dir, so a day is translated
+    // once and reads back offline afterwards.
+    // ------------------------------------------------------------------
+
+    static class Translator
+    {
+        public class Pair
+        {
+            public string En;
+            public string Zh;
+        }
+
+        public class CacheFile
+        {
+            public string Hash;
+            public List<int> ParaCounts;
+            public List<Pair> Pairs;
+        }
+
+        // Which engine served the last successful translation
+        // ("microsoft" / "google"); diagnostics and the self-test.
+        public static string LastEngine;
+
+        // Target language: the Settings override, else "follow
+        // the system" — walk the user's language preference list
+        // and take the first language that is not English. The
+        // APOD text is English, so resolving to English would
+        // silently show the original in bilingual mode and leave
+        // the user thinking translation is broken (Fred hit
+        // exactly this on his English-system Mac, 2026-12-02, and
+        // asked whether other users would be confused — they
+        // would). Only a preference list that is English all the
+        // way down resolves to English.
+        public static string TargetLang()
+        {
+            string set = Settings.TranslationLanguage;
+            if (!string.IsNullOrEmpty(set)) return set;
+            foreach (string pref in UserLanguagePreferences())
+            {
+                string code = MapUiName(pref);
+                if (code != "en") return code;
+            }
+            return MapUiName(CultureInfo.CurrentUICulture.Name);
+        }
+
+        private static string MapUiName(string ui)
+        {
+            if (string.IsNullOrEmpty(ui)) return "en";
+            if (ui.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
+                return IsTraditionalUi(ui) ? "zh-Hant" : "zh-Hans";
+            if (ui.Length >= 2) return ui.Substring(0, 2).ToLowerInvariant();
+            return "en";
+        }
+
+        // The user's ordered language preferences (the same list
+        // the Settings language page edits); empty when unreadable.
+        private static List<string> UserLanguagePreferences()
+        {
+            var list = new List<string>();
+            try
+            {
+                using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                    @"Control Panel\International\User Profile"))
+                {
+                    var langs = (key != null) ? key.GetValue("Languages") as string[] : null;
+                    if (langs != null) list.AddRange(langs);
+                }
+            }
+            catch { }
+            return list;
+        }
+
+        private static bool IsTraditionalUi(string ui)
+        {
+            return ui.IndexOf("TW", StringComparison.OrdinalIgnoreCase) >= 0
+                || ui.IndexOf("HK", StringComparison.OrdinalIgnoreCase) >= 0
+                || ui.IndexOf("Hant", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static string GoogleLang(string ms)
+        {
+            if (ms == "zh-Hans") return "zh-CN";
+            if (ms == "zh-Hant") return "zh-TW";
+            return ms;
+        }
+
+        // ---- sentence splitting ----
+
+        private static readonly HashSet<string> Abbrev = new HashSet<string>
+        {
+            "Dr", "Mr", "Mrs", "Ms", "St", "Prof", "Sr", "Jr", "vs", "etc",
+            "e.g", "i.e", "U.S", "U.K", "No", "Fig", "Eq", "approx",
+            "Jan", "Feb", "Mar", "Apr", "Jun", "Jul", "Aug", "Sep", "Sept",
+            "Oct", "Nov", "Dec", "a.m", "p.m", "NASA", "ESA", "JPL"
+        };
+
+        public static List<List<string>> SplitParagraphs(string text)
+        {
+            var paras = new List<List<string>>();
+            if (string.IsNullOrEmpty(text)) return paras;
+            string norm = text.Replace("\r\n", "\n").Replace("\r", "\n");
+            foreach (string raw in norm.Split('\n'))
+            {
+                string p = raw.Trim();
+                if (p.Length == 0) continue;
+                paras.Add(SplitSentences(p));
+            }
+            return paras;
+        }
+
+        public static List<string> SplitSentences(string para)
+        {
+            var result = new List<string>();
+            int start = 0;
+            int i = 0;
+            while (i < para.Length)
+            {
+                char c = para[i];
+                if (c == '.' || c == '!' || c == '?')
+                {
+                    int end = i + 1;
+                    // An ellipsis run counts as one terminator.
+                    while (end < para.Length && para[end] == '.') end++;
+                    // Closing quotes / brackets belong to the sentence.
+                    while (end < para.Length && (para[end] == '"' || para[end] == '’' || para[end] == '\'' || para[end] == ')' || para[end] == ']')) end++;
+                    bool boundary = false;
+                    if (end >= para.Length) boundary = true;
+                    else if (char.IsWhiteSpace(para[end]))
+                    {
+                        int next = end;
+                        while (next < para.Length && char.IsWhiteSpace(para[next])) next++;
+                        if (next >= para.Length) boundary = true;
+                        else
+                        {
+                            char n = para[next];
+                            if (char.IsUpper(n) || char.IsDigit(n) || n == '"' || n == '‘' || n == '(' || n == '[') boundary = true;
+                        }
+                    }
+                    if (boundary && c == '.')
+                    {
+                        // Abbreviations and initials do not end a sentence.
+                        int b = i - 1;
+                        while (b >= 0 && (char.IsLetter(para[b]) || para[b] == '.')) b--;
+                        string token = para.Substring(b + 1, i - b - 1);
+                        if (Abbrev.Contains(token) || (token.Length == 1 && char.IsUpper(token[0]))) boundary = false;
+                    }
+                    if (boundary)
+                    {
+                        string s = para.Substring(start, end - start).Trim();
+                        if (s.Length > 0) result.Add(s);
+                        start = end;
+                        i = end;
+                        continue;
+                    }
+                    i = end;
+                    continue;
+                }
+                i++;
+            }
+            string tail = para.Substring(start).Trim();
+            if (tail.Length > 0) result.Add(tail);
+            return result;
+        }
+
+        // ---- per-date cache ----
+
+        private static string CachePath(string date, string lang)
+        {
+            string dir = Path.Combine(Settings.StateDir, "translations");
+            return Path.Combine(dir, date + "." + lang + ".json");
+        }
+
+        private static string HashOf(string text)
+        {
+            using (var sha = System.Security.Cryptography.SHA1.Create())
+            {
+                byte[] h = sha.ComputeHash(Encoding.UTF8.GetBytes(text ?? ""));
+                var sb = new StringBuilder();
+                foreach (byte b in h) sb.Append(b.ToString("x2"));
+                return sb.ToString();
+            }
+        }
+
+        public static CacheFile LoadCache(string date, string lang, string sourceText)
+        {
+            try
+            {
+                string path = CachePath(date, lang);
+                if (!File.Exists(path)) return null;
+                var ser = new JavaScriptSerializer();
+                var cf = ser.Deserialize<CacheFile>(File.ReadAllText(path));
+                if (cf == null || cf.Hash != HashOf(sourceText) || cf.Pairs == null || cf.ParaCounts == null) return null;
+                return cf;
+            }
+            catch { return null; }
+        }
+
+        public static void SaveCache(string date, string lang, string sourceText,
+            List<List<string>> paras, List<string> flatTranslated)
+        {
+            try
+            {
+                var cf = new CacheFile();
+                cf.Hash = HashOf(sourceText);
+                cf.ParaCounts = new List<int>();
+                cf.Pairs = new List<Pair>();
+                int k = 0;
+                foreach (var para in paras)
+                {
+                    cf.ParaCounts.Add(para.Count);
+                    foreach (string en in para)
+                    {
+                        cf.Pairs.Add(new Pair { En = en, Zh = flatTranslated[k] });
+                        k++;
+                    }
+                }
+                string dir = Path.Combine(Settings.StateDir, "translations");
+                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                var ser = new JavaScriptSerializer();
+                File.WriteAllText(CachePath(date, lang), ser.Serialize(cf));
+            }
+            catch (Exception ex) { Core.Log("Translation cache save failed: " + ex.Message); }
+        }
+
+        // ---- engines ----
+
+        public static async Task<List<string>> TranslateAsync(List<string> sentences, string targetLang)
+        {
+            if (sentences == null || sentences.Count == 0) return new List<string>();
+            List<string> r = await TranslateMicrosoft(sentences, targetLang).ConfigureAwait(false);
+            if (r != null) { LastEngine = "microsoft"; return r; }
+            r = await TranslateGoogle(sentences, targetLang).ConfigureAwait(false);
+            if (r != null) { LastEngine = "google"; return r; }
+            LastEngine = null;
+            return null;
+        }
+
+        private static HttpClient MakeClient()
+        {
+            var client = new HttpClient();
+            client.Timeout = TimeSpan.FromSeconds(30);
+            client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36 Edg/120.0");
+            return client;
+        }
+
+        // The Bing Translator page hands out a short-lived abuse-
+        // prevention token; scrape it (with its session cookies),
+        // translate one sentence per call, and rescrape once if a
+        // pass fails — the token is the usual cause.
+        private class BingCreds
+        {
+            public string Token;
+            public string Key;
+            public string Ig;
+            public string Base; // scheme + host the translator page landed on
+            public HttpClient Client;
+            public DateTime FetchedUtc;
+        }
+
+        private static BingCreds bingCreds;
+
+        private static async Task<BingCreds> FetchBingCreds()
+        {
+            try
+            {
+                var handler = new HttpClientHandler();
+                handler.CookieContainer = new System.Net.CookieContainer();
+                handler.UseCookies = true;
+                var client = new HttpClient(handler);
+                client.Timeout = TimeSpan.FromSeconds(30);
+                client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36 Edg/120.0");
+                HttpResponseMessage page = await client.GetAsync("https://www.bing.com/translator").ConfigureAwait(false);
+                page.EnsureSuccessStatusCode();
+                string html = await page.Content.ReadAsStringAsync().ConfigureAwait(false);
+                var m = System.Text.RegularExpressions.Regex.Match(html,
+                    @"params_AbusePreventionHelper\s*=\s*\[(\d+),""([^""]+)"",(\d+)\]");
+                if (!m.Success) { Core.Log("Bing translate: token not found on page"); return null; }
+                var creds = new BingCreds();
+                creds.Key = m.Groups[1].Value;
+                creds.Token = m.Groups[2].Value;
+                // The translate call must go to the host the page
+                // actually landed on (www.bing.com redirects to
+                // cn.bing.com from China; a cross-host call is
+                // answered 200 with an empty body, 2026-12-02).
+                Uri finalUri = (page.RequestMessage != null && page.RequestMessage.RequestUri != null)
+                    ? page.RequestMessage.RequestUri
+                    : new Uri("https://www.bing.com/translator");
+                creds.Base = finalUri.Scheme + "://" + finalUri.Host;
+                // Page variants differ: "IG":"..." on some, IG:"..."
+                // on others — accept both, and treat a missing IG as
+                // fatal (an empty one is answered with statusCode 400).
+                var ig = System.Text.RegularExpressions.Regex.Match(html, @"""?IG""?:""([0-9A-Fa-f]+)""");
+                if (!ig.Success) { Core.Log("Bing translate: IG not found on page"); return null; }
+                creds.Ig = ig.Groups[1].Value;
+                creds.Client = client;
+                creds.FetchedUtc = DateTime.UtcNow;
+                return creds;
+            }
+            catch (Exception ex) { Core.Log("Bing creds failed: " + Core.Describe(ex)); return null; }
+        }
+
+        private static async Task<List<string>> TranslateMicrosoft(List<string> sentences, string lang)
+        {
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                BingCreds creds = bingCreds;
+                if (creds == null || (DateTime.UtcNow - creds.FetchedUtc).TotalMinutes > 50)
+                {
+                    creds = await FetchBingCreds().ConfigureAwait(false);
+                    if (creds == null) return null;
+                    bingCreds = creds;
+                }
+                var results = new List<string>();
+                bool ok = true;
+                foreach (string s in sentences)
+                {
+                    string t = await BingOne(creds, s, lang).ConfigureAwait(false);
+                    if (t == null) { ok = false; break; }
+                    results.Add(t);
+                }
+                if (ok) return results;
+                bingCreds = null; // stale token is the usual cause; rescrape and retry once
+            }
+            return null;
+        }
+
+        private static async Task<string> BingOne(BingCreds creds, string text, string lang)
+        {
+            try
+            {
+                string url = creds.Base + "/ttranslatev3?isVertical=1&&IG="
+                    + creds.Ig + "&IID=translator.5028.1";
+                var form = new Dictionary<string, string>
+                {
+                    { "fromLang", "en" },
+                    { "to", lang },
+                    { "text", text },
+                    { "token", creds.Token },
+                    { "key", creds.Key }
+                };
+                using (var content = new FormUrlEncodedContent(form))
+                {
+                    HttpResponseMessage resp = await creds.Client.PostAsync(url, content).ConfigureAwait(false);
+                    if (!resp.IsSuccessStatusCode)
+                    {
+                        Core.Log("Bing translate HTTP " + (int)resp.StatusCode);
+                        return null;
+                    }
+                    string json = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    if (string.IsNullOrEmpty(json))
+                    {
+                        Core.Log("Bing translate: empty body");
+                        return null;
+                    }
+                    var ser = new JavaScriptSerializer();
+                    var arr = ser.Deserialize<List<Dictionary<string, object>>>(json);
+                    if (arr == null || arr.Count == 0)
+                    {
+                        Core.Log("Bing translate: unexpected body: " + json.Substring(0, Math.Min(120, json.Length)));
+                        return null;
+                    }
+                    var trs = arr[0]["translations"] as System.Collections.ArrayList;
+                    if (trs == null || trs.Count == 0) return null;
+                    var first = trs[0] as Dictionary<string, object>;
+                    if (first == null) return null;
+                    return first["text"] as string;
+                }
+            }
+            catch (Exception ex) { Core.Log("Bing translate failed: " + Core.Describe(ex)); return null; }
+        }
+
+        private static async Task<List<string>> TranslateGoogle(List<string> sentences, string lang)
+        {
+            var results = new List<string>();
+            foreach (string s in sentences)
+            {
+                string t = await GoogleOne(s, GoogleLang(lang)).ConfigureAwait(false);
+                if (t == null) return null;
+                results.Add(t);
+            }
+            return results;
+        }
+
+        private static async Task<string> GoogleOne(string text, string lang)
+        {
+            try
+            {
+                string url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl="
+                    + Uri.EscapeDataString(lang) + "&dt=t&q=" + Uri.EscapeDataString(text);
+                string json;
+                using (HttpClient client = MakeClient())
+                {
+                    json = await client.GetStringAsync(url).ConfigureAwait(false);
+                }
+                var ser = new JavaScriptSerializer();
+                var root = ser.Deserialize<System.Collections.ArrayList>(json);
+                var segs = root[0] as System.Collections.ArrayList;
+                var sb = new StringBuilder();
+                foreach (object segObj in segs)
+                {
+                    var seg = segObj as System.Collections.ArrayList;
+                    if (seg != null && seg.Count > 0 && seg[0] is string) sb.Append((string)seg[0]);
+                }
+                return sb.ToString();
+            }
+            catch (Exception ex) { Core.Log("Google translate failed: " + Core.Describe(ex)); return null; }
+        }
+    }
+
     class ExplanationForm : Form
     {
         private List<ArchiveDay> days;
@@ -1902,6 +2461,9 @@ namespace NasaApod
         private Button fontMinusBtn;
         private Button fontPlusBtn;
         private Image shownImage;
+        private Button[] modeBtns;
+        private string mode;
+        private int renderGen;
 
         // The − / + pair beside the day buttons, as on macOS:
         // one point per click, 11–20, remembered across launches.
@@ -1933,11 +2495,17 @@ namespace NasaApod
             }
 
             Text = "NASA APOD";
+            // Every titled window carries the program icon — the
+            // About and Settings windows already did; this one was
+            // missed (Fred, 2026-12-02: consistency across all
+            // three apps' windows).
+            try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
+            catch { }
             StartPosition = FormStartPosition.CenterScreen;
             KeyPreview = true; // the form hears + / - / Esc first (2.0.3)
             ClientSize = new Size(780, 860);
             MinimumSize = new Size(640, 600);
-            Font = new Font("Microsoft YaHei UI", 9f);
+            Font = S.UIFont(9f);
             FormClosed += delegate { SetImage(null); };
 
             // 2.0.3 (Fred): a draggable splitter between the picture
@@ -1969,7 +2537,7 @@ namespace NasaApod
             titleLabel = new Label();
             titleLabel.Dock = DockStyle.Top;
             titleLabel.Height = 28;
-            titleLabel.Font = new Font("Microsoft YaHei UI", 13f, FontStyle.Bold);
+            titleLabel.Font = S.UIFont(13f, FontStyle.Bold);
             titleLabel.AutoEllipsis = true;
 
             metaLabel = new Label();
@@ -1983,10 +2551,47 @@ namespace NasaApod
             explBox.Multiline = true;
             explBox.ReadOnly = true;
             explBox.ScrollBars = ScrollBars.Vertical;
-            explBox.Font = new Font("Microsoft YaHei UI", Settings.ExplanationFontSize);
+            explBox.Font = S.UIFont(Settings.ExplanationFontSize);
+
+            // Translation display modes (2.1.0): a small segmented
+            // row under the meta line — Original / Bilingual /
+            // Translation, the choice made where it is used and
+            // remembered across launches. Bilingual is the default
+            // (Fred: read the stars, pick up English on the way).
+            mode = Settings.TranslationMode;
+            var modeBar = new Panel();
+            modeBar.Dock = DockStyle.Top;
+            modeBar.Height = 30;
+            modeBtns = new Button[3];
+            string[] modeKeys = { "original", "bilingual", "translated" };
+            string[] modeTexts = { S.TransOriginal, S.TransBilingual, S.TransTranslated };
+            for (int i = 0; i < 3; i++)
+            {
+                var b = new Button();
+                b.Text = modeTexts[i];
+                b.Location = new Point(i * 100, 2);
+                b.Size = new Size(96, 26);
+                b.Tag = modeKeys[i];
+                b.Click += delegate(object sender, EventArgs e)
+                {
+                    string m = (string)((Button)sender).Tag;
+                    if (m != mode)
+                    {
+                        mode = m;
+                        Settings.TranslationMode = m;
+                        RefreshModeButtons();
+                        RenderText();
+                    }
+                };
+                modeBar.Controls.Add(b);
+                modeBtns[i] = b;
+            }
+            RefreshModeButtons();
+
             // Docking claims the last-added control first, so the
             // fill goes in first and the labels take their strips.
             split.Panel2.Controls.Add(explBox);
+            split.Panel2.Controls.Add(modeBar);
             split.Panel2.Controls.Add(metaLabel);
             split.Panel2.Controls.Add(titleLabel);
 
@@ -2143,9 +2748,7 @@ namespace NasaApod
             if (d.Credit.Length > 0) meta += "  ·  " + d.Credit;
             if (d.VideoPath != null || (d.ImagePath == null && d.MediaUrl.Length > 0)) meta += "  ·  " + S.MVideoNote;
             metaLabel.Text = meta;
-            explBox.Text = d.Explanation;
-            explBox.SelectionStart = 0;
-            explBox.ScrollToCaret();
+            RenderText();
             prevBtn.Enabled = index > 0;
             nextBtn.Enabled = index < days.Count - 1;
             playBtn.Visible = d.VideoPath != null || (d.ImagePath == null && d.MediaUrl.Length > 0);
@@ -2174,6 +2777,113 @@ namespace NasaApod
             catch (Exception ex) { Core.Log("Explanation image failed: " + ex.Message); }
             SetImage(img);
         }
+
+        private void RefreshModeButtons()
+        {
+            foreach (Button b in modeBtns)
+            {
+                bool active = (string)b.Tag == mode;
+                b.UseVisualStyleBackColor = !active;
+                b.BackColor = active ? Color.FromArgb(216, 216, 222) : SystemColors.Control;
+                b.Font = new Font(b.Font, active ? FontStyle.Bold : FontStyle.Regular);
+            }
+        }
+
+        // Fill the text box for the current day and display mode.
+        // Original shows at once; the translated modes read the
+        // per-date cache first and only go to the network on a
+        // miss, filling in when the answer lands (a generation
+        // counter drops results the user has already navigated
+        // away from). Total failure falls back to the original
+        // with a note on the meta line.
+        private async void RenderText()
+        {
+            ArchiveDay d = days[index];
+            string source = d.Explanation ?? "";
+            int gen = ++renderGen;
+            explBox.Text = source;
+            explBox.SelectionStart = 0;
+            explBox.ScrollToCaret();
+            if (mode == "original") return;
+            string lang = Translator.TargetLang();
+            if (source.Trim().Length == 0) return;
+            if (lang == "en")
+            {
+                // Nothing to translate into — say so on the meta
+                // line instead of silently showing the original
+                // (Fred, 2026-12-02: a silent no-op reads as a
+                // broken feature).
+                if (metaLabel.Text.IndexOf(S.TransEnglishNote, StringComparison.Ordinal) < 0)
+                    metaLabel.Text = metaLabel.Text + "  ·  " + S.TransEnglishNote;
+                return;
+            }
+            var paras = Translator.SplitParagraphs(source);
+            if (paras.Count == 0) return;
+            var cache = Translator.LoadCache(d.Date, lang, source);
+            if (cache != null)
+            {
+                explBox.Text = BuildDisplay(cache, lang);
+                explBox.SelectionStart = 0;
+                explBox.ScrollToCaret();
+                return;
+            }
+            explBox.Text = S.Translating + "\r\n\r\n" + source;
+            explBox.SelectionStart = 0;
+            explBox.ScrollToCaret();
+            var flat = new List<string>();
+            foreach (var p in paras) flat.AddRange(p);
+            List<string> translated = null;
+            try { translated = await Translator.TranslateAsync(flat, lang); }
+            catch { translated = null; }
+            if (gen != renderGen || IsDisposed) return;
+            if (translated == null || translated.Count != flat.Count)
+            {
+                explBox.Text = source;
+                explBox.SelectionStart = 0;
+                explBox.ScrollToCaret();
+                metaLabel.Text = metaLabel.Text + "  ·  " + S.TransFailed;
+                return;
+            }
+            Translator.SaveCache(d.Date, lang, source, paras, translated);
+            var fresh = Translator.LoadCache(d.Date, lang, source);
+            if (fresh != null)
+            {
+                explBox.Text = BuildDisplay(fresh, lang);
+                explBox.SelectionStart = 0;
+                explBox.ScrollToCaret();
+            }
+        }
+
+        private string BuildDisplay(Translator.CacheFile cache, string lang)
+        {
+            var sb = new StringBuilder();
+            int k = 0;
+            bool noSpace = lang.StartsWith("zh", StringComparison.Ordinal)
+                || lang == "ja" || lang == "ko";
+            foreach (int count in cache.ParaCounts)
+            {
+                if (mode == "bilingual")
+                {
+                    for (int j = 0; j < count; j++)
+                    {
+                        Translator.Pair pair = cache.Pairs[k++];
+                        if (sb.Length > 0) sb.Append("\r\n\r\n");
+                        sb.Append(pair.En).Append("\r\n").Append(pair.Zh);
+                    }
+                }
+                else
+                {
+                    if (sb.Length > 0) sb.Append("\r\n\r\n");
+                    for (int j = 0; j < count; j++)
+                    {
+                        Translator.Pair pair = cache.Pairs[k++];
+                        if (j > 0 && !noSpace) sb.Append(" ");
+                        sb.Append(pair.Zh);
+                    }
+                }
+            }
+            return sb.ToString();
+        }
     }
 
     // ------------------------------------------------------------------
@@ -2198,11 +2908,11 @@ namespace NasaApod
             MaximizeBox = false; MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(340, 196);
-            Font = new Font("Microsoft YaHei UI", 9f);
+            Font = S.UIFont(9f);
 
             var title = new Label();
             title.Text = "NASA APOD for Windows";
-            title.Font = new Font("Microsoft YaHei UI", 12f, FontStyle.Bold);
+            title.Font = S.UIFont(12f, FontStyle.Bold);
             title.Location = new Point(16, 14);
             title.Size = new Size(308, 24);
             Controls.Add(title);
@@ -2266,42 +2976,8 @@ namespace NasaApod
         private bool checkingUpdate;
         private System.Windows.Forms.Timer timer;
 
-        public TrayApp()
+        private ContextMenuStrip BuildMenu()
         {
-            tray = new NotifyIcon();
-            tray.Text = "NASA APOD";
-            try { tray.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
-            catch { tray.Icon = SystemIcons.Application; }
-            tray.Visible = true;
-            tray.MouseClick += delegate(object sender, MouseEventArgs e)
-            {
-                if (e.Button == MouseButtons.Left) TogglePreview();
-            };
-            tray.MouseMove += delegate { NoteTrayMove(); };
-            hoverTimer = new System.Windows.Forms.Timer();
-            hoverTimer.Tick += delegate { HoverPop(); };
-            hoverWatchdog = new System.Windows.Forms.Timer();
-            hoverWatchdog.Interval = 250;
-            hoverWatchdog.Tick += delegate
-            {
-                // Re-arm the hover pop only after the pointer has
-                // left the icon for a while (no move events).
-                if (hoverShown && preview != null && !preview.Visible
-                    && (DateTime.Now - lastTrayMove).TotalMilliseconds > 900)
-                    hoverShown = false;
-            };
-            hoverWatchdog.Start();
-            tray.BalloonTipClicked += delegate
-            {
-                if (pendingUpdate != null)
-                {
-                    if (MessageBox.Show("Download and install NASA APOD " + pendingUpdate.Tag + " now? The app will restart.", "Update available", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
-                    {
-                        var ignored = InstallUpdate();
-                    }
-                }
-            };
-
             var menu = new ContextMenuStrip();
 
             // The day's picture leads the menu as a real preview,
@@ -2392,7 +3068,56 @@ namespace NasaApod
             quitItem.Click += delegate { ExitThread(); };
             menu.Items.Add(quitItem);
 
-            tray.ContextMenuStrip = menu;
+            return menu;
+        }
+
+        // Language switch: rebuild the menu so every item's text is
+        // re-read from S in the new language, then re-apply state.
+        private void RebuildMenu()
+        {
+            var old = tray.ContextMenuStrip;
+            tray.ContextMenuStrip = BuildMenu();
+            if (old != null) old.Dispose();
+            RefreshMenuState();
+        }
+
+        public TrayApp()
+        {
+            tray = new NotifyIcon();
+            tray.Text = "NASA APOD";
+            try { tray.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
+            catch { tray.Icon = SystemIcons.Application; }
+            tray.Visible = true;
+            tray.MouseClick += delegate(object sender, MouseEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left) TogglePreview();
+            };
+            tray.MouseMove += delegate { NoteTrayMove(); };
+            hoverTimer = new System.Windows.Forms.Timer();
+            hoverTimer.Tick += delegate { HoverPop(); };
+            hoverWatchdog = new System.Windows.Forms.Timer();
+            hoverWatchdog.Interval = 250;
+            hoverWatchdog.Tick += delegate
+            {
+                // Re-arm the hover pop only after the pointer has
+                // left the icon for a while (no move events).
+                if (hoverShown && preview != null && !preview.Visible
+                    && (DateTime.Now - lastTrayMove).TotalMilliseconds > 900)
+                    hoverShown = false;
+            };
+            hoverWatchdog.Start();
+            tray.BalloonTipClicked += delegate
+            {
+                if (pendingUpdate != null)
+                {
+                    if (MessageBox.Show("Download and install NASA APOD " + pendingUpdate.Tag + " now? The app will restart.", "Update available", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                    {
+                        var ignored = InstallUpdate();
+                    }
+                }
+            };
+
+            tray.ContextMenuStrip = BuildMenu();
             preview = new PreviewForm();
 
             // First run: offer the archive setup once, like the plugin.
@@ -2800,7 +3525,15 @@ namespace NasaApod
                     Settings.SaveConf(Settings.ExpandHome(form.PathText));
                     Settings.LaunchAtLogin = form.LaunchChecked;
                     Settings.HoverPreview = form.HoverChecked;
-                    RefreshMenuState();
+                    Settings.TranslationLanguage = form.LangCode;
+                    bool langChanged = Settings.UILanguage != form.UILangCode;
+                    Settings.UILanguage = form.UILangCode;
+                    if (langChanged)
+                    {
+                        S.ReloadLanguage();
+                        RebuildMenu();
+                    }
+                    else RefreshMenuState();
                     var ignored = SilentFetch();
                 }
             }
@@ -2900,13 +3633,16 @@ namespace NasaApod
 
             bool selftest = false;
             bool updated = false;
+            bool transTest = false;
             foreach (string a in args)
             {
                 if (a == "--selftest") selftest = true;
                 if (a == "--updated") updated = true;
+                if (a == "--translate-test") transTest = true;
             }
 
             if (selftest) return RunSelfTest();
+            if (transTest) return RunTranslateTest();
 
             bool createdNew = false;
             Mutex mutex = null;
@@ -2959,6 +3695,54 @@ namespace NasaApod
             {
                 if (!Directory.Exists(Settings.StateDir)) Directory.CreateDirectory(Settings.StateDir);
                 File.WriteAllLines(Path.Combine(Settings.StateDir, "selftest.txt"), lines.ToArray());
+            }
+            catch { }
+            return code;
+        }
+
+        // Headless verification of the translation layer (2.1.0):
+        // split a sample paragraph (abbreviations, a decimal and a
+        // question included), translate it to Simplified Chinese,
+        // round-trip the per-date cache; results land in
+        // translate-test.txt in the state dir.
+        private static int RunTranslateTest()
+        {
+            var lines = new List<string>();
+            int code = 0;
+            try
+            {
+                string sample = "Dr. Elena Vasquez first noticed the anomaly in 2024. "
+                    + "The nebula lies 3.5 billion light-years from Earth, e.g., far beyond the U.S. team's earlier targets. "
+                    + "Was anyone expecting this? No. The results appeared in the journal Nature.";
+                var paras = Translator.SplitParagraphs(sample);
+                var flat = new List<string>();
+                foreach (var p in paras) flat.AddRange(p);
+                lines.Add("Sentences=" + flat.Count);
+                foreach (string s in flat) lines.Add("EN: " + s);
+                List<string> zh = Translator.TranslateAsync(flat, "zh-Hans").GetAwaiter().GetResult();
+                if (zh == null)
+                {
+                    lines.Add("Error=all engines failed");
+                    code = 2;
+                }
+                else
+                {
+                    lines.Add("Engine=" + Translator.LastEngine);
+                    for (int i = 0; i < zh.Count; i++) lines.Add("ZH: " + zh[i]);
+                    Translator.SaveCache("test", "zh-Hans", sample, paras, zh);
+                    var back = Translator.LoadCache("test", "zh-Hans", sample);
+                    lines.Add("CacheRoundtrip=" + (back != null && back.Pairs.Count == flat.Count ? "ok" : "FAILED"));
+                }
+            }
+            catch (Exception ex)
+            {
+                lines.Add("EXCEPTION " + ex.GetType().Name + ": " + ex.Message);
+                code = 3;
+            }
+            try
+            {
+                if (!Directory.Exists(Settings.StateDir)) Directory.CreateDirectory(Settings.StateDir);
+                File.WriteAllLines(Path.Combine(Settings.StateDir, "translate-test.txt"), lines.ToArray());
             }
             catch { }
             return code;

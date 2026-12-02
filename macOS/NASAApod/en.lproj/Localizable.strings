@@ -50,3 +50,12 @@
 "Frame follows picture" = "Frame follows picture";
 "Fixed frame, dark backing" = "Fixed frame, dark backing";
 "Menu Preview Style" = "Menu Preview Style";
+"Original" = "Original";
+"Bilingual" = "Bilingual";
+"Translation" = "Translation";
+"Translating…" = "Translating…";
+"Translation failed — original shown" = "Translation failed — original shown";
+"UI language" = "UI language";
+"Explanation translation language" = "Explanation translation language";
+"Follow system" = "Follow system";
+"Already in English — choose a translation language in Settings to see a translation" = "Already in English — choose a translation language in Settings to see a translation";
